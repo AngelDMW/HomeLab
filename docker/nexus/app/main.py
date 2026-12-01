@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -15,6 +15,13 @@ from .db import _utcnow, db, init_db, row_to_dict
 from .seed import seed_if_empty
 from .status import check_many
 from .corp_office import dispatch_command, get_office_state
+from .control_plane import (
+    execute_action,
+    get_activity,
+    get_overview,
+    get_service_logs,
+    restart_service,
+)
 
 APP_DIR = os.path.dirname(__file__)
 STATIC_DIR = os.path.join(APP_DIR, "static")
@@ -48,6 +55,13 @@ class NoteIn(BaseModel):
 class OfficeCommandIn(BaseModel):
     action: str = Field(min_length=1, max_length=40)
     employee: str | None = Field(default=None, max_length=40)
+
+
+class OpsActionIn(BaseModel):
+    action: str = Field(min_length=1, max_length=40)
+    proposal_id: int | None = None
+    prompt: str | None = Field(default=None, max_length=4000)
+    threshold: int | None = Field(default=None, ge=0, le=99)
 
 
 @app.on_event("startup")
@@ -243,6 +257,53 @@ async def corp_office_command(body: OfficeCommandIn):
         return await dispatch_command(body.action, body.employee)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/nexus/overview", dependencies=[Depends(require_auth)])
+async def nexus_overview(refresh: bool = Query(default=False)):
+    """Pulso unificado del clúster (Nodo 1, Nodo 2, NFSv4, Seguridad y Corp)."""
+    return await get_overview(force_refresh=refresh)
+
+
+@app.get("/api/nexus/ops/logs/{service}", dependencies=[Depends(require_auth)])
+async def nexus_ops_logs(service: str, tail: int = Query(default=60, ge=1, le=60)):
+    """Últimas 60 líneas de logs/telemetría de un servicio oficial en NODE1_SERVICES."""
+    try:
+        return await get_service_logs(service, tail=tail)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/nexus/ops/restart/{service}", dependencies=[Depends(require_auth)])
+async def nexus_ops_restart(service: str):
+    """Reinicio seguro de un servicio oficial en NODE1_SERVICES vía Sentinel AI."""
+    try:
+        return await restart_service(service)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.post("/api/nexus/ops/action", dependencies=[Depends(require_auth)])
+async def nexus_ops_action(body: OpsActionIn):
+    """Acciones operativas reales en 1 clic con lista blanca estricta."""
+    try:
+        return await execute_action(
+            body.action,
+            proposal_id=body.proposal_id,
+            prompt=body.prompt,
+            threshold=body.threshold,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/api/nexus/activity", dependencies=[Depends(require_auth)])
+async def nexus_activity(
+    limit: int = Query(default=40, ge=1, le=100),
+    refresh: bool = Query(default=False),
+):
+    """Línea de tiempo cronológica unificada (Corp, GitOps, Backups 3-2-1, Sentinel)."""
+    return await get_activity(limit=limit, force_refresh=refresh)
 
 
 @app.get("/api/runbooks")

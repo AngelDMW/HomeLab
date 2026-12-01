@@ -56,12 +56,14 @@ Navegador (PWA)
    │  cookie HttpOnly nexus_session
    ▼
 FastAPI + Uvicorn  :8888
-   ├── app/auth.py     sesiones y credenciales de acceso
-   ├── app/crypto.py   cifrado Fernet de contraseñas
-   ├── app/db.py       SQLite en modo WAL
-   ├── app/seed.py     catálogo inicial de 19 servicios + runbooks
-   ├── app/status.py   sondas HTTP/TCP en paralelo
-   └── app/static/     interfaz, service worker y manifest PWA
+   ├── app/auth.py          sesiones y credenciales de acceso
+   ├── app/crypto.py        cifrado Fernet de contraseñas
+   ├── app/db.py            SQLite en modo WAL
+   ├── app/seed.py          catálogo inicial de 19 servicios + runbooks
+   ├── app/status.py        sondas HTTP/TCP en paralelo
+   ├── app/corp_office.py   puente Oficina IA (Corp + Sentinel)
+   ├── app/control_plane.py telemetría en vivo, logs, reinicios y puente GitOps
+   └── app/static/          interfaz OLED v2, service worker v4 y manifest PWA
    ▼
 ./data/nexus.sqlite3   (volumen persistente, ignorado por Git)
 ```
@@ -119,20 +121,16 @@ Cómo funciona:
 - El resultado se muestra como punto verde (online), rojo (offline) o gris (sin estado aún) en cada tarjeta.
 - Los certificados TLS autofirmados (Portainer) se aceptan: las sondas usan `verify=False`.
 
-### 3.4 Buscador instantáneo y panel de comandos
+### 3.4 Mission Control v2: Pulso, Drawer de Logs, Operaciones y Paleta `Cmd+K`
 
-- **Buscador global** en la barra superior. Filtra en tiempo real servicios, runbooks y notas por nombre, categoría, usuario, notas, URLs y contenido.
-- **Atajo `Cmd + K`** (macOS) o **`Ctrl + K`** (Windows/Linux) para enfocar el buscador desde cualquier punto; `Esc` cierra el modal y quita el foco.
-- **Acciones rápidas.** Dos tarjetas destacadas:
-  - 🛡️ *Auditar Clúster* → `POST http://192.168.1.3:9090/api/audit` (Sentinel).
-  - 🧠 *Convocar Director IA* → webhook `/webhook/director` de n8n en el Nodo 2.
-- **Runbooks.** Once entradas iniciales en cinco categorías:
-  - **Acciones** (HTTP ejecutable): auditoría de Sentinel y webhook del Director.
-  - **SSH**: comandos de conexión a ambos nodos por LAN y por Tailscale.
-  - **Logs**: logs de Nexus y de Sentinel.
-  - **Diagnóstico** y **Reinicios seguros**: estado de contenedores y reconstrucción de Nexus.
-- Los runbooks de tipo `copy` muestran el comando con un botón para copiarlo; los de tipo `http` se ejecutan desde el servidor y devuelven código y cuerpo de la respuesta (máximo 2 000 caracteres) en el panel de feedback.
-- **Bitácora técnica.** Notas persistentes en SQLite con título, contenido, fecha de actualización y CRUD completo. Se siembra una nota inicial de bienvenida.
+Nexus v2 organiza toda la operativa en **3 vistas** (`Centro`, `Oficina IA`, `Operaciones`) con ergonomía nativa para **Mac (`1280×800`)** y **iPhone 12 mini (`375px`)**:
+
+- **Banda de Pulso en Vivo (`Centro`):** 5 indicadores clicables en tiempo real —SSD Nodo 1, RAM N1/N2, Sentinel (`15` sondas L7), último Backup 3-2-1 y Propuestas/GitOps— actualizados vía `GET /api/nexus/overview` (12 s) y `GET /api/status-all` (25 s).
+- **Drawer lateral de Logs y Reinicio seguro:** cada tarjeta de servicio abre un panel deslizable con las últimas 60 líneas de logs en vivo (`GET /api/nexus/ops/logs/{service}`) y reinicio de contenedor en 2 pasos con confirmación armada (`POST /api/nexus/ops/restart/{service}`).
+- **Paleta global `Cmd/Ctrl + K` (Spotlight):** abre servicios, copia claves cifradas (`clave nextcloud`), consulta logs (`logs jellyfin`), cambia LAN/Tailscale o dispara acciones de clúster desde el teclado o desde el botón rápido **Buscar** de la barra flotante móvil.
+- **Consola del Director y GitOps (`Oficina IA`):** permite enviar consultas al Director o directivas GitOps (`/dev`), revisar últimos commits, aprobar propuestas de Architect y verificar el historial de respaldos 3-2-1.
+- **Panel de Operaciones y Timeline Vivo (`Operaciones`):** tarjetas de ejecución directa (auditoría Sentinel 15 sondas, respaldo 3-2-1, limpieza de caché Docker, gestión CRUD de bóveda) con consola integrada y timeline filtrable (`Todo`, `GitOps`, `Backups`, `IA Corp`, `Sentinel`).
+- **Fluidez PWA y ahorro de batería:** `viewport-fit=cover` con safe areas para notch y barra inferior, cero desbordamiento horizontal, transiciones GPU (`opacity`/`transform` a 60 fps), *skeleton loaders* en la primera carga, toasts discretos con tono semántico, pausa automática del polling cuando la pestaña pasa a segundo plano (`document.visibilityState`) con refresco instantáneo al volver, y Service Worker `nexus-shell-v4` con purga automática de cachés anteriores.
 
 ### 3.5 🏢 Oficina IA (HomeLab Corp Live)
 
@@ -498,6 +496,11 @@ Todas las rutas `/api/*` (salvo `/api/login`) requieren la cookie de sesión. La
 | `GET` | `/api/status-all` | Comprueba todos los health checks |
 | `GET` | `/api/corp-office-state` | Estado vivo de los 9 personajes (Corp + Sentinel) y enlaces activos |
 | `POST` | `/api/corp-office-command` | `{"action":"director_round"}` o `{"action":"assign_review","employee":"qa"}`; solo webhooks predefinidos |
+| `GET` | `/api/nexus/overview` | Telemetría consolidada (SSD/RAM N1 y N2, Sentinel, backups, propuestas, commits) |
+| `GET` | `/api/nexus/ops/logs/{service}` | Últimas líneas de log en vivo de un servicio gestionado de Nodo 1 |
+| `POST` | `/api/nexus/ops/restart/{service}` | Reinicio seguro de un contenedor permitido de Nodo 1 |
+| `POST` | `/api/nexus/ops/action` | Acciones operativas (`sentinel_audit`, `backup_321`, `clean_cache`, `director_prompt`, `gitops_prompt`, `approve_proposal`) |
+| `GET` | `/api/nexus/activity` | Timeline unificado filtrable (GitOps, Backups, IA Corp, Sentinel) |
 | `GET` | `/api/runbooks` | Lista de runbooks |
 | `POST` | `/api/runbooks/{id}/run` | Ejecuta un runbook HTTP o devuelve el comando |
 | `GET` | `/api/notes` | Lista de notas |
@@ -550,13 +553,14 @@ docker/nexus/
     ├── seed.py            # 19 servicios, 11 runbooks y nota inicial
     ├── status.py          # sondas HTTP/TCP en paralelo
     ├── corp_office.py     # puente Corp + Sentinel, estados y comandos permitidos
+    ├── control_plane.py   # telemetría, logs en vivo, reinicios, ops y GitOps
     └── static/
-        ├── index.html     # shell de la PWA (pestaña Oficina IA)
-        ├── styles.css     # tema oscuro glassmorphism
+        ├── index.html     # shell PWA v2 (3 vistas + barra flotante con Buscar)
+        ├── styles.css     # tema OLED glassmorphism, skeletons, transiciones 60 fps y safe areas
         ├── office.css     # escenario, actores, burbujas y ficha
-        ├── app.js         # lógica de UI, red, bóveda y runbooks
-        ├── office.js      # SVG animado, polling 4 s y fichas táctiles
-        ├── sw.js          # service worker (shell cache v3)
+        ├── app.js         # UI Mission Control, Cmd+K, bóveda y polling visibility-aware
+        ├── office.js      # SVG animado, polling 4 s visibility-aware y fichas táctiles
+        ├── sw.js          # service worker (shell cache nexus-shell-v4)
         ├── manifest.json  # metadatos de instalación
         ├── icon-192.png
         └── icon-512.png

@@ -56,14 +56,15 @@
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&#39;');
 
-  function toast(msg, ms = 2800) {
+  function toast(msg, ms = 2800, tone = '') {
     const t = $('#toast');
     if (!t) return;
     t.textContent = msg;
-    t.classList.add('show');
+    t.className = 'toast show' + (tone ? ` ${tone}` : '');
     clearTimeout(toast._t);
     toast._t = setTimeout(() => t.classList.remove('show'), ms);
   }
+  window.nexusToast = toast;
 
   function fmtDateShort(iso) {
     if (!iso) return '—';
@@ -146,13 +147,13 @@
       }
       if (secret) {
         startClipboardCountdown(30);
-        toast(`${label} · se borrará del portapapeles en 30 s`, 3200);
+        toast(`${label} · se borrará del portapapeles en 30 s`, 3200, 'ok');
       } else {
-        toast(label, 2200);
+        toast(label, 2200, 'ok');
       }
       return true;
     } catch {
-      toast('No se pudo copiar al portapapeles');
+      toast('No se pudo copiar al portapapeles', 2800, 'err');
       return false;
     }
   }
@@ -351,8 +352,53 @@
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  /* ---------------- Carga de Datos & Polling ---------------- */
+  /* ---------------- Skeleton Loaders (Primera Carga) ---------------- */
+  function renderInitialSkeletons() {
+    if (!state.overview) {
+      $$('#pulse-strip .pulse-card').forEach((c) => c.classList.add('is-loading'));
+    }
+    const grid = $('#services-grid');
+    if (grid && !state.items.length) {
+      grid.innerHTML = Array.from({ length: 6 }, () => `
+        <div class="svc-skeleton" aria-hidden="true">
+          <div class="svc-skel-top">
+            <div class="skel-box svc-skel-ico"></div>
+            <div class="svc-skel-lines">
+              <div class="skel-box" style="height:14px;width:62%"></div>
+              <div class="skel-box" style="height:11px;width:82%"></div>
+            </div>
+          </div>
+          <div class="svc-skel-foot">
+            <div class="skel-box" style="height:11px;width:54px"></div>
+            <div style="display:flex;gap:6px">
+              <div class="skel-box" style="height:26px;width:26px;border-radius:8px"></div>
+              <div class="skel-box" style="height:26px;width:26px;border-radius:8px"></div>
+            </div>
+          </div>
+        </div>`).join('');
+    }
+    const tl = $('#activity-timeline');
+    if (tl && !state.activity.length) {
+      tl.innerHTML = Array.from({ length: 4 }, () => `
+        <div class="tl-skeleton" aria-hidden="true">
+          <div class="skel-box" style="height:13px;width:54px"></div>
+          <div style="display:flex;flex-direction:column;gap:7px">
+            <div class="skel-box" style="height:14px;width:48%"></div>
+            <div class="skel-box" style="height:12px;width:86%"></div>
+          </div>
+        </div>`).join('');
+    }
+    ['#recent-commits-list', '#proposals-list', '#backups-list'].forEach((sel) => {
+      const el = $(sel);
+      if (el && !el.children.length) {
+        el.innerHTML = '<div class="skel-box row-skeleton" aria-hidden="true"></div><div class="skel-box row-skeleton" aria-hidden="true"></div>';
+      }
+    });
+  }
+
+  /* ---------------- Carga de Datos & Polling (Visibility-Aware) ---------------- */
   async function loadAll(force = false) {
+    renderInitialSkeletons();
     await Promise.allSettled([
       loadItems(),
       loadOverview(force),
@@ -364,8 +410,13 @@
 
   function startPolling() {
     stopPolling();
-    state.overviewTimer = setInterval(() => loadOverview(false), 12000);
-    state.statusTimer = setInterval(() => loadStatuses(), 25000);
+    if (document.visibilityState === 'hidden') return;
+    state.overviewTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadOverview(false);
+    }, 12000);
+    state.statusTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') loadStatuses();
+    }, 25000);
   }
 
   function stopPolling() {
@@ -374,6 +425,18 @@
     state.overviewTimer = null;
     state.statusTimer = null;
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!state.user) return;
+    if (document.visibilityState === 'hidden') {
+      stopPolling();
+    } else {
+      loadOverview(false);
+      loadStatuses();
+      if (state.tab === 'ops' || state.tab === 'office') loadActivity(false);
+      startPolling();
+    }
+  });
 
   async function loadItems() {
     try {
@@ -426,6 +489,7 @@
   function renderPulse() {
     const ov = state.overview;
     if (!ov) return;
+    $$('#pulse-strip .pulse-card.is-loading').forEach((c) => c.classList.remove('is-loading'));
     const n1 = ov.nodes?.node1 || {};
     const n2 = ov.nodes?.node2 || {};
     const sec = ov.security || {};
@@ -866,7 +930,7 @@
       fb.classList.remove('hidden', 'err');
       if (res.ok) {
         fb.textContent = `✔ Reinicio ejecutado para ${svc} (${fmtClock(res.ts)}). Actualizando logs…`;
-        toast(`Servicio ${svc} reiniciado`, 2800);
+        toast(`Servicio ${svc} reiniciado`, 2800, 'ok');
         setTimeout(() => {
           fetchDrawerLogs(svc);
           loadStatuses();
@@ -875,6 +939,7 @@
       } else {
         fb.classList.add('err');
         fb.textContent = `✖ Error al reiniciar ${svc}: ${res.error || JSON.stringify(res.detail || {})}`;
+        toast(`Error al reiniciar ${svc}`, 3000, 'err');
       }
     } catch (err) {
       fb.classList.remove('hidden');
@@ -1098,13 +1163,13 @@
         ? `${res.summary}\n\n${JSON.stringify(res.detail || {}, null, 2)}`
         : JSON.stringify(res.detail || res, null, 2);
       if (out) out.textContent = formatted.slice(0, 4000);
-      toast(res.ok ? `${label} completado` : `${label} devolvió error`, 3000);
+      toast(res.ok ? `${label} completado` : `${label} devolvió error`, 3000, res.ok ? 'ok' : 'err');
       await Promise.allSettled([loadOverview(true), loadActivity(true)]);
     } catch (err) {
       if (lbl) lbl.textContent = `${label} · Error`;
       if (dot) dot.style.background = 'var(--red)';
       if (out) out.textContent = `Error ejecutando ${actionName}: ${err.message}`;
-      toast(`Error: ${err.message}`);
+      toast(`Error: ${err.message}`, 3200, 'err');
     }
   }
 
@@ -1650,6 +1715,7 @@
   }
 
   $('#spotlight-trigger')?.addEventListener('click', openCmdk);
+  $('#bottom-cmdk-btn')?.addEventListener('click', openCmdk);
   $('#cmdk-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'cmdk-backdrop') closeCmdk();
   });

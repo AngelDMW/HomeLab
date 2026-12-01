@@ -243,21 +243,21 @@ ssh homelab 'docker exec crowdsec cscli decisions list && docker exec crowdsec c
 ssh homelab 'sudo tailscale serve status'
 ```
 
-## HomeLab Nexus — Personal Command Center
+## HomeLab Nexus v2 — Personal Mission Control
 
-`homelab-nexus` is the single entry point for day-to-day operations at `:8888` (`http://192.168.1.3:8888` on LAN, `http://100.98.35.64:8888` over Tailscale). It is a FastAPI + SQLite PWA with a 192 MB limit, a `GET /health` check every 30 s and a dedicated operations guide in `docker/nexus/README.md`.
+`homelab-nexus` is the single entry point for day-to-day operations at `:8888` (`http://192.168.1.3:8888` on LAN, `http://100.98.35.64:8888` over Tailscale). It is a FastAPI + SQLite PWA with a 192 MB limit (~40 MiB active), a `GET /health` check every 30 s and a dedicated operations guide in `docker/nexus/README.md`.
 
 | Capability | Implementation |
 |---|---|
-| Unified launcher | 19 seeded services across five categories, favorites, filters, CRUD and per-service health checks |
+| Unified launcher & live pulse | 3-view OLED Mission Control (`Centro`, `Oficina IA`, `Operaciones`), 5 live pulse cards (Node 1 SSD, N1/N2 RAM, Sentinel probes, 3-2-1 Backup, Proposals/GitOps) and 19 seeded services with CRUD and per-service health checks |
 | Smart network switch | Each item stores a LAN URL and a Tailscale URL; the toggle repaints every card and persists in `localStorage` |
 | Encrypted vault | Fernet-encrypted passwords, plaintext revealed only through an authenticated session, 30-second clipboard wipe when served over HTTPS or localhost (plain-HTTP LAN falls back to copy without auto-clear) |
-| Live status | All 19 health targets checked in parallel every 60 s (HTTP < 500 or TCP connect), with manual refresh |
-| Search and actions | Global search on `Cmd/Ctrl + K`, 11 runbooks (HTTP triggers and copy-ready SSH/log/diagnostic commands) and a persistent technical log |
-| Native app | PWA manifest and service worker; installable from Safari on iPhone and Chrome on macOS, with Face ID/Touch ID autofill through iCloud Keychain |
-| 🏢 Oficina IA | Real-time animated `HomeLab Corp Live` view: the Director and 8 AI employees as SVG characters in their stations, fed by `corp-tools-api` + Sentinel AI, with 4-second polling, live bubbles, a tap-to-open dossier and two whitelisted n8n commands |
+| Live logs & safe restarts | Slide-over telemetry drawer with the last 60 live log lines (`GET /api/nexus/ops/logs/{service}`) and 2-step armed container restart (`POST /api/nexus/ops/restart/{service}`) |
+| `Cmd+K` Spotlight & Ops | Global command palette (`Cmd/Ctrl + K` on desktop, quick `Buscar` button in mobile bottom bar) to launch services, copy secrets, open logs, switch network or trigger cluster actions (Sentinel audit, 3-2-1 backup, Docker cache clean) with a filterable live activity timeline |
+| Mobile PWA & efficiency | `viewport-fit=cover` with iOS safe areas (`375px` iPhone 12 mini & `1280×800` Mac), GPU 60 fps view transitions, skeleton loaders, semantic toasts, visibility-aware polling (`document.visibilityState`) and Service Worker `nexus-shell-v4` with automatic old-cache cleanup |
+| 🏢 Oficina IA & GitOps | Real-time animated `HomeLab Corp Live` view (Director + 8 AI employees) plus Director/GitOps (`/dev`) console, Architect proposal approval and 3-2-1 backup history |
 
-The **Oficina IA** tab adds `GET /api/corp-office-state` (nine characters with `state`, `bubble_text`, `last_report`, `qa_score`, `last_seen` and `active_links`) and `POST /api/corp-office-command` (`director_round` or `assign_review` for one employee). Rendering stays entirely in the browser (SVG + CSS, no new Node dependencies), keeping `homelab-nexus` near 45 MB of its 192 MB limit. `CORP_INTERNAL_TOKEN` is read from the Corp `.env` into the Nexus `.env` and is only ever sent as `X-Corp-Token` to the API; it is never returned to the client or committed.
+The **Control Plane** (`app/control_plane.py`) exposes `GET /api/nexus/overview`, `GET /api/nexus/ops/logs/{service}`, `POST /api/nexus/ops/restart/{service}`, `POST /api/nexus/ops/action` and `GET /api/nexus/activity`, alongside the **Oficina IA** routes `GET /api/corp-office-state` and `POST /api/corp-office-command`. Rendering stays 100% vanilla HTML/CSS/JS/SVG (no Node dependencies), keeping `homelab-nexus` near 40 MiB of its 192 MiB limit. `CORP_INTERNAL_TOKEN` lives only in `.env` and is never returned to the browser or committed.
 
 The vault key is derived from `NEXUS_MASTER_KEY` and is independent from the login password. Losing that key makes stored passwords unrecoverable, so it is backed up in the password manager, never in Git. The full deployment, backup and restore procedure is documented in `docker/nexus/README.md`.
 

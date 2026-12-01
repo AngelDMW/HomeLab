@@ -491,9 +491,9 @@
     }
   });
 
-  /* ---------------- Polling 4 s ---------------- */
+  /* ---------------- Polling 4 s (Visibility-Aware) ---------------- */
   async function refresh() {
-    if (inFlight) return;
+    if (inFlight || document.visibilityState === 'hidden') return;
     inFlight = true;
     try {
       const res = await fetch('/api/corp-office-state', { credentials: 'same-origin' });
@@ -518,9 +518,11 @@
   function startOffice() {
     if (running) return;
     running = true;
-    refresh();
-    clearInterval(timer);
-    timer = setInterval(refresh, 4000);
+    if (document.visibilityState === 'visible') {
+      refresh();
+      clearInterval(timer);
+      timer = setInterval(refresh, 4000);
+    }
   }
 
   function stopOffice() {
@@ -528,6 +530,19 @@
     clearInterval(timer);
     timer = null;
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (!running) return;
+    const officeTab = $('#tab-office');
+    if (document.visibilityState === 'hidden') {
+      clearInterval(timer);
+      timer = null;
+    } else if (officeTab && officeTab.classList.contains('active')) {
+      refresh();
+      clearInterval(timer);
+      timer = setInterval(refresh, 4000);
+    }
+  });
 
   $$('[data-tab]').forEach(btn => btn.addEventListener('click', () => {
     if (btn.dataset.tab === 'office') {

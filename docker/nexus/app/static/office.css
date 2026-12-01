@@ -3,8 +3,7 @@
    Render 100% cliente: SVG animado + CSS. Sin librerías externas.
    ============================================================ */
 
-#tab-office { display: none; }
-#tab-office.active { display: block; }
+/* #tab-office hereda la transición GPU .tab-panel de styles.css */
 
 /* Cabecera compacta: gana ~40 px verticales para el escenario en 1280x800. */
 .office-head {

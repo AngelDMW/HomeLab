@@ -482,6 +482,9 @@ def main():
 
     if args.epg_only:
         build_epg(entries, report)
+        if report.get("epg_channels", 0) == 0:
+            log("ERROR: EPG rebuild produced 0 channels, keeping previous curated.xml")
+            return 4
         os.replace(os.path.join(DATA, "curated.xml.new"),
                    os.path.join(DATA, "curated.xml"))
         os.replace(os.path.join(DATA, "curated.xml.gz.new"),
@@ -507,8 +510,11 @@ def main():
     with open(new_m3u, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(new_m3u, m3u_path)
-    os.replace(os.path.join(DATA, "curated.xml.new"), os.path.join(DATA, "curated.xml"))
-    os.replace(os.path.join(DATA, "curated.xml.gz.new"), os.path.join(DATA, "curated.xml.gz"))
+    if report.get("epg_channels", 0) > 0 or not os.path.exists(os.path.join(DATA, "curated.xml")):
+        os.replace(os.path.join(DATA, "curated.xml.new"), os.path.join(DATA, "curated.xml"))
+        os.replace(os.path.join(DATA, "curated.xml.gz.new"), os.path.join(DATA, "curated.xml.gz"))
+    else:
+        log("WARN: EPG rebuild produced 0 channels, keeping previous curated.xml")
     publish(report)
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M")

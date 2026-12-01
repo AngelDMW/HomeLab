@@ -46,6 +46,7 @@ ALLOWED_ACTIONS: frozenset[str] = frozenset({
     "clean_cache",
     "apply_proposal",
     "gitops_prompt",
+    "director_prompt",
 })
 
 _CACHE: dict[str, tuple[float, Any]] = {}
@@ -788,6 +789,31 @@ async def execute_action(
             "action": act,
             "status_code": res.get("status_code"),
             "commit_hash": commit_hash,
+            "result": data if data is not None else {"error": res.get("error")},
+            "ts": _now_iso(),
+        }
+
+    if act == "director_prompt":
+        directive = (prompt or "").strip()
+        if not directive:
+            raise ValueError("Se requiere 'prompt' no vacío para director_prompt")
+        res = await _post_json(
+            DIRECTOR_URL,
+            {
+                "mode": "consult",
+                "directive": directive,
+                "prompt": directive,
+                "notify": False,
+                "requested_by": "nexus_ui",
+            },
+            timeout=httpx.Timeout(45.0, connect=2.5),
+        )
+        invalidate_cache()
+        data = res.get("data")
+        return {
+            "ok": bool(res.get("ok")),
+            "action": act,
+            "status_code": res.get("status_code"),
             "result": data if data is not None else {"error": res.get("error")},
             "ts": _now_iso(),
         }

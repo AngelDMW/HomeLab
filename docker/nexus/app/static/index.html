@@ -15,8 +15,8 @@
   <link rel="stylesheet" href="/static/office.css">
 </head>
 <body>
-  <div class="bg-orb orb-a"></div>
-  <div class="bg-orb orb-b"></div>
+  <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-b" aria-hidden="true"></div>
 
   <!-- LOGIN -->
   <section id="login-view" class="login-view hidden">
@@ -25,7 +25,7 @@
         <div class="brand-mark">N</div>
         <div>
           <h1>HomeLab Nexus</h1>
-          <p>Centro de mando · Bóveda cifrada</p>
+          <p>Mission Control · Bóveda cifrada</p>
         </div>
       </div>
       <form id="login-form" class="login-form" autocomplete="on" method="post" action="/api/login">
@@ -38,46 +38,50 @@
           <input id="login-pass" name="password" type="password" autocomplete="current-password" placeholder="••••••••••••••••" required>
         </label>
         <div id="login-error" class="form-error" aria-live="polite"></div>
-        <button type="submit" class="btn btn-primary btn-block" id="login-btn">Entrar</button>
+        <button type="submit" class="btn btn-primary btn-block" id="login-btn">Desbloquear Nexus</button>
       </form>
-      <div class="login-foot">Acceso protegido · Cookie HttpOnly · SQLite cifrado</div>
+      <div class="login-foot">Sesión HttpOnly · Cifrado Fernet · LAN &amp; Tailscale</div>
     </div>
   </section>
 
-  <!-- APP -->
+  <!-- APP SHELL -->
   <div id="app-view" class="app-shell hidden">
     <aside class="sidebar glass">
       <div class="sidebar-brand">
         <div class="brand-mark small">N</div>
         <div class="sidebar-brand-text">
           <strong>Nexus</strong>
-          <span>HomeLab</span>
+          <span>Mission Control</span>
         </div>
       </div>
-      <nav class="side-nav">
-        <button class="nav-btn active" data-tab="services">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span>Servicios</span>
+
+      <nav class="side-nav" aria-label="Navegación principal">
+        <button class="nav-btn active" data-tab="center" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>
+          <span>Centro</span>
         </button>
-        <button class="nav-btn" data-tab="office">
+        <button class="nav-btn" data-tab="office" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5l7-2 7 2v16M9 21v-5h6v5M9 8h2M13 8h2M9 12h2M13 12h2"/></svg>
-          <span>🏢 Oficina IA</span>
+          <span>Oficina IA</span>
         </button>
-        <button class="nav-btn" data-tab="actions">
+        <button class="nav-btn" data-tab="ops" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L4.5 13H11l-1 9 9.5-11H13z"/></svg>
-          <span>Acciones</span>
-        </button>
-        <button class="nav-btn" data-tab="notes">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v18H6.5A2.5 2.5 0 014 18.5v-13z"/><path d="M4 18.5A2.5 2.5 0 016.5 16H20"/></svg>
-          <span>Bitácora</span>
+          <span>Operaciones</span>
         </button>
       </nav>
+
       <div class="sidebar-foot">
-        <div class="net-pill" id="net-pill-side">
-          <span class="net-dot"></span>
-          <span id="net-label-side">LAN</span>
+        <div class="side-meta">
+          <div class="net-pill" id="net-pill-side">
+            <span class="net-dot"></span>
+            <span id="net-label-side">LAN Casa</span>
+          </div>
+          <div id="clip-countdown-side" class="clip-pill hidden" title="Auto-borrado de portapapeles">
+            <span class="clip-dot"></span>
+            <span id="clip-timer-text">30s</span>
+          </div>
         </div>
-        <button class="ghost-btn" id="logout-btn-side" title="Cerrar sesión">Salir</button>
+        <button class="ghost-btn" id="logout-btn-side" type="button" title="Cerrar sesión">Salir</button>
       </div>
     </aside>
 
@@ -88,53 +92,108 @@
             <div class="brand-mark small">N</div>
             <span>Nexus</span>
           </div>
-          <div class="search-wrap">
+          <button id="spotlight-trigger" class="spotlight-trigger" type="button" aria-label="Abrir paleta de comandos">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <input id="global-search" type="search" placeholder="Buscar servicios, IPs, usuarios, notas..." autocomplete="off" spellcheck="false">
+            <span class="spotlight-placeholder">Abrir servicio, clave, logs o acción…</span>
             <kbd class="kbd">⌘K</kbd>
-          </div>
+          </button>
         </div>
+
         <div class="topbar-right">
-          <button id="network-toggle" class="network-toggle" type="button" aria-label="Cambiar red">
-            <span class="net-opt" data-net="lan">🏠 <span class="net-text">Red Casa LAN</span></span>
-            <span class="net-opt" data-net="vpn">🛡️ <span class="net-text">Remoto Tailscale</span></span>
-            <span class="net-slider"></span>
+          <div id="clip-pill-top" class="clip-pill hidden" title="El portapapeles se limpiará automáticamente">
+            <span class="clip-dot"></span>
+            <span>Clave · <strong id="clip-timer-top">30s</strong></span>
+          </div>
+          <button id="network-toggle" class="network-toggle" type="button" data-net="lan" aria-label="Cambiar entre LAN Casa y Tailscale">
+            <span class="net-opt" data-net="lan">LAN Casa</span>
+            <span class="net-opt" data-net="vpn">Tailscale</span>
           </button>
-          <button id="refresh-status" class="icon-btn" title="Actualizar estado" aria-label="Actualizar estado">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 10-2.34 5.66"/><path d="M20 4v6h-6"/></svg>
+          <button id="refresh-all-btn" class="icon-btn" type="button" title="Actualizar telemetría y estados" aria-label="Actualizar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
           </button>
-          <button id="logout-btn" class="icon-btn hide-mobile" title="Cerrar sesión" aria-label="Cerrar sesión">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M15 3h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M10 17l5-5-5-5M15 12H3"/></svg>
+          <button id="logout-btn" class="icon-btn mobile-only" type="button" title="Cerrar sesión" aria-label="Salir">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="M16 17l5-5-5-5"/><path d="M21 12H9"/></svg>
           </button>
         </div>
       </header>
 
-      <!-- SERVICES TAB -->
-      <section id="tab-services" class="tab-panel active">
-        <div class="section-head">
-          <div>
-            <h2>Servicios &amp; Logins</h2>
-            <p class="muted">Favoritos, accesos rápidos y bóveda cifrada del HomeLab.</p>
+      <!-- ====================================================
+           VISTA 1 · CENTRO (Pulso en Vivo + Servicios)
+           ==================================================== -->
+      <section id="tab-center" class="tab-panel active">
+        <div class="pulse-strip" id="pulse-strip" aria-label="Pulso en vivo del clúster">
+          <button class="pulse-card glass" id="pulse-ssd" type="button">
+            <div class="pulse-top">
+              <span class="pulse-label">SSD Nodo 1</span>
+              <span class="pulse-badge" id="pulse-ssd-pct">—</span>
+            </div>
+            <div class="pulse-val" id="pulse-ssd-val">Cargando…</div>
+            <div class="pulse-bar"><span id="pulse-ssd-bar" style="width:0%"></span></div>
+          </button>
+
+          <button class="pulse-card glass" id="pulse-ram" type="button">
+            <div class="pulse-top">
+              <span class="pulse-label">RAM N1 / N2</span>
+              <span class="pulse-dot" id="pulse-ram-dot"></span>
+            </div>
+            <div class="pulse-val mono" id="pulse-ram-val">— / —</div>
+            <div class="pulse-sub" id="pulse-ram-sub">Nodo 1 · Nodo 2</div>
+          </button>
+
+          <button class="pulse-card glass" id="pulse-sentinel" type="button">
+            <div class="pulse-top">
+              <span class="pulse-label">Sentinel</span>
+              <span class="pulse-dot" id="pulse-sentinel-dot"></span>
+            </div>
+            <div class="pulse-val mono" id="pulse-sentinel-val">—/15</div>
+            <div class="pulse-sub" id="pulse-sentinel-sub">Sondas L7</div>
+          </button>
+
+          <button class="pulse-card glass" id="pulse-backup" type="button">
+            <div class="pulse-top">
+              <span class="pulse-label">Backup 3-2-1</span>
+              <span class="pulse-dot" id="pulse-backup-dot"></span>
+            </div>
+            <div class="pulse-val" id="pulse-backup-val">—</div>
+            <div class="pulse-sub" id="pulse-backup-sub">Último verificado</div>
+          </button>
+
+          <button class="pulse-card glass" id="pulse-gitops" type="button">
+            <div class="pulse-top">
+              <span class="pulse-label">Propuestas / GitOps</span>
+              <span class="pulse-dot" id="pulse-gitops-dot"></span>
+            </div>
+            <div class="pulse-val" id="pulse-gitops-val">—</div>
+            <div class="pulse-sub mono" id="pulse-gitops-sub">HomeLab Corp</div>
+          </button>
+        </div>
+
+        <div class="section-bar">
+          <div class="cat-pills" id="category-pills" role="tablist" aria-label="Filtrar servicios por categoría">
+            <button class="cat-pill active" data-cat="Todos" type="button">Todos</button>
+            <button class="cat-pill" data-cat="Nube" type="button">Nube</button>
+            <button class="cat-pill" data-cat="Media" type="button">Media</button>
+            <button class="cat-pill" data-cat="Red/Seguridad" type="button">Red/Seguridad</button>
+            <button class="cat-pill" data-cat="IA/Ops" type="button">IA/Ops</button>
           </div>
-          <button id="add-item-btn" class="btn btn-primary"><span class="plus">+</span> Añadir Servicio / Credencial</button>
+          <div class="section-bar-right">
+            <span class="services-summary mono" id="services-summary">—</span>
+            <button id="quick-add-service" class="btn btn-subtle btn-sm" type="button">+ Servicio</button>
+          </div>
         </div>
-        <div class="filters" id="category-filters"></div>
-        <div id="favorites-block" class="fav-block hidden">
-          <div class="subhead"><span class="star">★</span> Favoritos</div>
-          <div id="favorites-grid" class="cards-grid"></div>
-        </div>
-        <div class="subhead" id="all-services-head">Todos los servicios</div>
-        <div id="services-grid" class="cards-grid"></div>
-        <div id="services-empty" class="empty-state hidden">No hay servicios que coincidan con la búsqueda.</div>
+
+        <div id="services-grid" class="services-grid" aria-live="polite"></div>
       </section>
 
-      <!-- OFFICE IA TAB -->
+      <!-- ====================================================
+           VISTA 2 · OFICINA IA (HQ + Consola Director / GitOps)
+           ==================================================== -->
       <section id="tab-office" class="tab-panel">
         <div class="office-head glass">
           <div class="office-title">
             <div class="office-kicker">HOMELAB CORP LIVE · GEMELO DIGITAL</div>
-            <h2>🏢 Oficina IA</h2>
-            <p class="muted">Nueve personajes, actividades reales del ledger y Sentinel. Toque a cualquiera para ver su ficha.</p>
+            <h2>Oficina IA</h2>
+            <p class="muted">Nueve agentes autónomos con telemetría real del ledger y Sentinel. Haz clic en cualquiera para ver su ficha.</p>
           </div>
           <div class="office-controls">
             <div class="live-pill"><span class="live-dot"></span><span>EN VIVO · 4 s</span></div>
@@ -142,72 +201,239 @@
             <button id="office-convene" class="btn btn-primary office-convene" type="button">⚡ Convocar Ronda General</button>
           </div>
         </div>
+
         <div class="office-stage-card glass">
           <div id="office-stage" class="office-stage" aria-label="Escenario animado HomeLab Corp HQ"></div>
           <div id="office-status" class="office-status" aria-live="polite">Conectando con HomeLab Corp…</div>
         </div>
+
+        <!-- Panel Interactivo Compacto de 2 columnas -->
+        <div class="office-console-grid">
+          <!-- Izquierda: Consola Rápida Director / GitOps -->
+          <div class="panel-card glass">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">CONSOLA DEL DIRECTOR</div>
+                <h3>Directivas &amp; GitOps <code>/dev</code></h3>
+              </div>
+              <div class="seg-control" id="director-mode-toggle" role="tablist">
+                <button class="seg-btn active" data-mode="director_prompt" type="button">Consultar Director</button>
+                <button class="seg-btn" data-mode="gitops_prompt" type="button">Cambio GitOps</button>
+              </div>
+            </div>
+            <form id="director-console-form" class="console-form">
+              <textarea id="director-prompt-input" rows="3" placeholder="Ej: Resume el estado del SSD de Nodo 1 y las anomalías de las últimas 24 h…" required></textarea>
+              <div class="console-form-foot">
+                <span class="console-hint" id="director-mode-hint">Modo consulta · sin modificar archivos del repositorio</span>
+                <button id="director-send-btn" class="btn btn-primary btn-sm" type="submit">Enviar al Director</button>
+              </div>
+            </form>
+            <div id="director-output" class="console-output hidden" aria-live="polite"></div>
+            <div class="recent-commits-wrap">
+              <div class="mini-label">Últimos commits GitOps</div>
+              <div id="recent-commits-list" class="mini-list"></div>
+            </div>
+          </div>
+
+          <!-- Derecha: Propuestas de Architect y Backups 3-2-1 -->
+          <div class="panel-card glass">
+            <div class="panel-head">
+              <div>
+                <div class="panel-kicker">ARCHITECT &amp; CONTINUIDAD</div>
+                <h3>Propuestas y Backups 3-2-1</h3>
+              </div>
+              <button id="refresh-office-side" class="icon-btn sm" type="button" title="Actualizar propuestas y respaldos" aria-label="Actualizar">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+              </button>
+            </div>
+
+            <div class="side-block">
+              <div class="mini-label">Propuestas de Architect</div>
+              <div id="proposals-list" class="proposals-list"></div>
+            </div>
+
+            <div class="side-block">
+              <div class="mini-label">Últimos respaldos 3-2-1</div>
+              <div id="backups-list" class="backups-list"></div>
+            </div>
+          </div>
+        </div>
+
         <div id="office-cards" class="office-cards" aria-label="Personal de HomeLab Corp"></div>
         <div class="office-legend" id="office-legend"></div>
       </section>
 
-      <!-- ACTIONS TAB -->
-      <section id="tab-actions" class="tab-panel">
-        <div class="section-head">
+      <!-- ====================================================
+           VISTA 3 · OPERACIONES (Acciones Reales + Timeline)
+           ==================================================== -->
+      <section id="tab-ops" class="tab-panel">
+        <div class="ops-head">
           <div>
-            <h2>Acciones &amp; Comandos</h2>
-            <p class="muted">Disparadores seguros y comandos listos para copiar en 1 toque.</p>
+            <div class="panel-kicker">CONTROL PLANE · EJECUCIÓN SEGURA</div>
+            <h2>Operaciones del Clúster</h2>
           </div>
+          <div class="ops-head-meta mono" id="ops-sources-badge">—</div>
         </div>
-        <div class="quick-actions">
-          <button class="action-card glass action-runbook" data-runbook-title="Auditar Clúster (Sentinel)">
-            <div class="action-icon">🛡️</div>
-            <div class="action-body">
-              <strong>Auditar Clúster</strong>
-              <span>Dispara auditoría inmediata en Sentinel</span>
-            </div>
-            <div class="action-go">Ejecutar</div>
-          </button>
-          <button class="action-card glass action-runbook" data-runbook-title="Convocar Director IA (n8n)">
-            <div class="action-icon">🧠</div>
-            <div class="action-body">
-              <strong>Convocar Director IA</strong>
-              <span>Dispara webhook del Director en n8n</span>
-            </div>
-            <div class="action-go">Ejecutar</div>
-          </button>
-        </div>
-        <div id="runbook-feedback" class="runbook-feedback hidden" aria-live="polite"></div>
-        <div class="subhead">Comandos y runbooks</div>
-        <div id="runbooks-grid" class="runbooks-grid"></div>
-      </section>
 
-      <!-- NOTES TAB -->
-      <section id="tab-notes" class="tab-panel">
-        <div class="section-head">
-          <div>
-            <h2>Bitácora &amp; Notas</h2>
-            <p class="muted">Apuntes técnicos persistentes en SQLite.</p>
-          </div>
-          <button id="add-note-btn" class="btn btn-primary"><span class="plus">+</span> Nueva nota</button>
+        <div class="ops-actions-grid">
+          <button class="ops-action-card glass" data-ops-action="sentinel_audit" type="button">
+            <div class="ops-action-icon accent-blue">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+            </div>
+            <div class="ops-action-body">
+              <strong>Auditar 15 Sondas Sentinel</strong>
+              <span>Ejecuta verificación L7 completa en tiempo real</span>
+            </div>
+            <span class="ops-action-cta">Ejecutar</span>
+          </button>
+
+          <button class="ops-action-card glass" data-ops-action="backup_321" data-confirm="true" type="button">
+            <div class="ops-action-icon accent-green">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </div>
+            <div class="ops-action-body">
+              <strong>Ejecutar Respaldo 3-2-1 Ahora</strong>
+              <span>Copia crítica verificada hacia offload Nodo 2</span>
+            </div>
+            <span class="ops-action-cta">Respaldar</span>
+          </button>
+
+          <button class="ops-action-card glass" data-ops-action="clean_cache" data-confirm="true" type="button">
+            <div class="ops-action-icon accent-amber">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+            </div>
+            <div class="ops-action-body">
+              <strong>Limpiar Caché Docker</strong>
+              <span>Libera build cache seguro en SSD Nodo 1</span>
+            </div>
+            <span class="ops-action-cta">Limpiar</span>
+          </button>
+
+          <button class="ops-action-card glass" id="open-vault-manager" type="button">
+            <div class="ops-action-icon accent-purple">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+            </div>
+            <div class="ops-action-body">
+              <strong>Gestionar Bóveda de Credenciales</strong>
+              <span>Crear, editar y eliminar accesos cifrados</span>
+            </div>
+            <span class="ops-action-cta">Abrir</span>
+          </button>
         </div>
-        <div id="notes-grid" class="notes-grid"></div>
+
+        <!-- Consola integrada de salida en vivo -->
+        <div id="ops-console-wrap" class="ops-console glass hidden">
+          <div class="ops-console-head">
+            <div class="ops-console-title">
+              <span class="live-dot" id="ops-console-dot"></span>
+              <span id="ops-console-label">Consola de salida</span>
+            </div>
+            <button id="ops-console-clear" class="ghost-btn sm" type="button">Ocultar</button>
+          </div>
+          <pre id="ops-console-output" class="ops-console-body mono"></pre>
+        </div>
+
+        <!-- Timeline Vivo del Clúster -->
+        <div class="timeline-card glass">
+          <div class="timeline-head">
+            <div>
+              <div class="panel-kicker">ACTIVIDAD AUTÓNOMA</div>
+              <h3>Timeline Vivo del Clúster</h3>
+            </div>
+            <div class="timeline-controls">
+              <div class="cat-pills compact" id="timeline-filters">
+                <button class="cat-pill active" data-act="Todo" type="button">Todo</button>
+                <button class="cat-pill" data-act="GitOps" type="button">GitOps</button>
+                <button class="cat-pill" data-act="Backups" type="button">Backups</button>
+                <button class="cat-pill" data-act="IA Corp" type="button">IA Corp</button>
+                <button class="cat-pill" data-act="Sentinel" type="button">Sentinel</button>
+              </div>
+              <button id="refresh-timeline-btn" class="icon-btn sm" type="button" title="Recargar actividad" aria-label="Recargar actividad">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+              </button>
+            </div>
+          </div>
+          <div id="activity-timeline" class="activity-timeline" aria-live="polite"></div>
+        </div>
       </section>
     </main>
 
-    <nav class="bottom-nav glass">
-      <button class="bottom-nav-btn active" data-tab="services"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg><span>Servicios</span></button>
-      <button class="bottom-nav-btn" data-tab="office"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5l7-2 7 2v16M9 21v-5h6v5M9 8h2M13 8h2M9 12h2M13 12h2"/></svg><span>Oficina IA</span></button>
-      <button class="bottom-nav-btn" data-tab="actions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L4.5 13H11l-1 9 9.5-11H13z"/></svg><span>Acciones</span></button>
-      <button class="bottom-nav-btn" data-tab="notes"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5.5A2.5 2.5 0 016.5 3H20v18H6.5A2.5 2.5 0 014 18.5v-13z"/><path d="M4 18.5A2.5 2.5 0 016.5 16H20"/></svg><span>Bitácora</span></button>
+    <!-- Navegación inferior móvil (3 vistas) -->
+    <nav class="bottom-nav glass" aria-label="Navegación móvil">
+      <button class="bottom-nav-btn active" data-tab="center" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>
+        <span>Centro</span>
+      </button>
+      <button class="bottom-nav-btn" data-tab="office" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5l7-2 7 2v16M9 21v-5h6v5M9 8h2M13 8h2M9 12h2M13 12h2"/></svg>
+        <span>Oficina IA</span>
+      </button>
+      <button class="bottom-nav-btn" data-tab="ops" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L4.5 13H11l-1 9 9.5-11H13z"/></svg>
+        <span>Operaciones</span>
+      </button>
     </nav>
   </div>
 
-  <!-- MODAL -->
+  <!-- DRAWER LATERAL DE LOGS Y REINICIO -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" aria-hidden="true">
+    <aside id="service-drawer" class="drawer glass" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div class="drawer-head">
+        <div>
+          <div class="panel-kicker" id="drawer-kicker">TELEMETRÍA EN VIVO</div>
+          <h3 id="drawer-title">Servicio</h3>
+        </div>
+        <button id="drawer-close" class="icon-btn" type="button" aria-label="Cerrar panel">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6l-12 12"/></svg>
+        </button>
+      </div>
+      <div id="drawer-meta" class="drawer-meta"></div>
+      <div class="drawer-toolbar">
+        <span class="mini-label" id="drawer-log-source">Últimas 60 líneas</span>
+        <div class="drawer-toolbar-actions">
+          <button id="drawer-refresh-logs" class="btn btn-subtle btn-xs" type="button">Recargar logs</button>
+          <button id="drawer-restart-btn" class="btn btn-danger btn-xs" type="button">Reiniciar servicio</button>
+        </div>
+      </div>
+      <div id="drawer-feedback" class="drawer-feedback hidden" aria-live="polite"></div>
+      <pre id="drawer-logs" class="drawer-logs mono">Cargando telemetría…</pre>
+    </aside>
+  </div>
+
+  <!-- POPOVER RÁPIDO DE BÓVEDA -->
+  <div id="vault-popover" class="vault-popover glass hidden" role="dialog" aria-label="Acceso rápido a bóveda">
+    <div class="popover-head">
+      <strong id="pop-title">Credenciales</strong>
+      <button id="pop-close" class="icon-btn xs" type="button" aria-label="Cerrar">✕</button>
+    </div>
+    <div class="popover-body" id="pop-body"></div>
+  </div>
+
+  <!-- PALETA DE COMANDOS GLOBAL CMD+K (SPOTLIGHT) -->
+  <div id="cmdk-backdrop" class="cmdk-backdrop hidden" aria-hidden="true">
+    <div class="cmdk-modal glass" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
+      <div class="cmdk-input-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <input id="cmdk-input" type="text" placeholder="Escribe un servicio, 'clave nextcloud', 'logs jellyfin', 'tailscale', 'backup'…" autocomplete="off" spellcheck="false">
+        <kbd class="kbd">ESC</kbd>
+      </div>
+      <div id="cmdk-list" class="cmdk-list" role="listbox"></div>
+      <div class="cmdk-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navegar</span>
+        <span><kbd>↵</kbd> ejecutar</span>
+        <span><kbd>esc</kbd> cerrar</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL GENÉRICO (Bóveda CRUD, Detalle Pulso, Fichas Oficina IA) -->
   <div id="modal-backdrop" class="modal-backdrop hidden">
     <div class="modal glass" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-head">
-        <h3 id="modal-title">Elemento</h3>
-        <button id="modal-close" class="icon-btn" aria-label="Cerrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6l-12 12"/></svg></button>
+        <h3 id="modal-title">Detalle</h3>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="Cerrar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M6 6l12 12M18 6l-12 12"/></svg>
+        </button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>

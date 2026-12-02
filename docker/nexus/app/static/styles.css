@@ -573,13 +573,17 @@ button { cursor: pointer; }
 }
 
 /* ============================================================
-   VISTA 1: CENTRO — Banda de Pulso en Vivo (5 indicadores)
+   VISTA 1: CENTRO — Banda de Pulso en Vivo (6 indicadores)
    ============================================================ */
 .pulse-strip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 10px;
   margin-bottom: 16px;
+}
+.pulse-card.pulse-danger {
+  border-color: rgba(255, 69, 58, 0.52);
+  background: rgba(255, 69, 58, 0.09);
 }
 .pulse-card {
   display: flex;
@@ -1534,7 +1538,7 @@ button { cursor: pointer; }
 /* ============================================================
    RESPONSIVE (Mac 1280x800 · Tablet · iPhone 12 mini 375px)
    ============================================================ */
-@media (max-width: 1120px) {
+@media (max-width: 1160px) {
   .pulse-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .office-console-grid { grid-template-columns: 1fr; }
 }
@@ -1560,7 +1564,6 @@ button { cursor: pointer; }
     gap: 8px;
     margin-bottom: 12px;
   }
-  #pulse-gitops { grid-column: 1 / -1; }
   .pulse-card { padding: 11px 12px; min-height: 76px; }
   .pulse-val { font-size: 14.5px; }
 
@@ -1594,9 +1597,9 @@ button { cursor: pointer; }
     bottom: max(10px, env(safe-area-inset-bottom));
     z-index: 40;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    padding: 6px;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    padding: 5px;
     border-radius: 20px;
     background: rgba(13, 15, 21, 0.9);
     border: 1px solid rgba(255, 255, 255, 0.12);
@@ -1608,13 +1611,15 @@ button { cursor: pointer; }
     align-items: center;
     justify-content: center;
     min-height: 48px;
+    min-width: 0;
     gap: 3px;
-    padding: 6px 4px;
+    padding: 6px 2px;
     border-radius: 14px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--muted);
-    font-size: 10.5px;
+    font-size: 10px;
+    white-space: nowrap;
     font-weight: 600;
     letter-spacing: -0.01em;
     transition: transform 0.14s ease, background 0.16s ease, color 0.16s ease, border-color 0.16s ease;

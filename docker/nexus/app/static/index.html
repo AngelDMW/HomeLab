@@ -13,6 +13,7 @@
   <link rel="icon" href="/icon-192.png" type="image/png">
   <link rel="stylesheet" href="/static/styles.css">
   <link rel="stylesheet" href="/static/office.css">
+  <link rel="stylesheet" href="/static/devstudio.css">
 </head>
 <body>
   <div class="bg-glow bg-glow-a" aria-hidden="true"></div>
@@ -63,6 +64,10 @@
         <button class="nav-btn" data-tab="office" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5l7-2 7 2v16M9 21v-5h6v5M9 8h2M13 8h2M9 12h2M13 12h2"/></svg>
           <span>Oficina IA</span>
+        </button>
+        <button class="nav-btn" data-tab="dev" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+          <span>Dev Studio</span>
         </button>
         <button class="nav-btn" data-tab="ops" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L4.5 13H11l-1 9 9.5-11H13z"/></svg>
@@ -166,6 +171,15 @@
             <div class="pulse-val" id="pulse-gitops-val">—</div>
             <div class="pulse-sub mono" id="pulse-gitops-sub">HomeLab Corp</div>
           </button>
+
+          <button class="pulse-card glass is-loading" id="pulse-dev-factory" type="button">
+            <div class="pulse-top">
+              <span class="pulse-label">Dev Factory</span>
+              <span class="pulse-dot" id="pulse-dev-dot"></span>
+            </div>
+            <div class="pulse-val mono" id="pulse-dev-val">—</div>
+            <div class="pulse-sub" id="pulse-dev-sub">Dev Studio · Actions</div>
+          </button>
         </div>
 
         <div class="section-bar">
@@ -264,6 +278,85 @@
       </section>
 
       <!-- ====================================================
+           VISTA 4 · DEV STUDIO (HomeLab Dev Factory + SSE Live)
+           ==================================================== -->
+      <section id="tab-dev" class="tab-panel">
+        <div id="dev-header" class="dev-header glass">
+          <div class="dev-header-top">
+            <div class="dev-title-wrap">
+              <div class="panel-kicker">HOMELAB DEV FACTORY · GITHUB ACTIONS WORKERS</div>
+              <h2>Dev Studio</h2>
+            </div>
+            <div class="dev-header-actions">
+              <button id="dev-refresh-btn" class="icon-btn sm" type="button" title="Actualizar tickets y métricas" aria-label="Actualizar Dev Studio">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+              </button>
+              <button id="dev-kill-btn" class="btn-kill" type="button" aria-pressed="false">
+                <span class="kill-dot"></span>
+                <span id="dev-kill-label">Kill Switch</span>
+              </button>
+              <button id="dev-new-ticket-btn" class="btn btn-primary btn-sm" type="button">+ Nuevo Ticket</button>
+            </div>
+          </div>
+
+          <div id="dev-kill-banner" class="dev-kill-banner hidden" role="alert">
+            <span><strong>KILL SWITCH ACTIVO</strong> · Todos los despachos a GitHub Actions están bloqueados.</span>
+            <span class="mono">HTTP 423</span>
+          </div>
+
+          <div class="dev-ops-bar">
+            <div id="dev-projects-bar" class="dev-projects-bar" role="tablist" aria-label="Proyectos Dev Factory"></div>
+            <div class="dev-metrics-bar">
+              <div class="dev-metric-chip" id="dev-minutes-chip" title="Minutos de GitHub Actions consumidos este mes">
+                <div class="dev-minutes-wrap">
+                  <div class="dev-minutes-top">
+                    <span class="dev-metric-label">Actions mes</span>
+                    <strong class="mono" id="dev-minutes-val">— / — min</strong>
+                  </div>
+                  <div class="dev-minutes-bar"><span id="dev-minutes-bar" style="width:0%"></span></div>
+                </div>
+              </div>
+              <div class="dev-metric-chip" title="Workers activos en ejecución">
+                <span id="dev-active-runs-dot" class="dev-runs-dot"></span>
+                <div>
+                  <div class="dev-metric-label">Runs activos</div>
+                  <strong class="mono" id="dev-active-runs-val">0 / 2</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="dev-offline-banner" class="dev-offline-banner hidden" role="status">
+          <span>⚠️ HomeLab Dev Factory (:8007) no responde en este momento. Reintentando automáticamente…</span>
+          <button id="dev-retry-btn" class="btn btn-subtle btn-xs" type="button">Reintentar</button>
+        </div>
+
+        <div class="dev-filter-bar">
+          <div class="cat-pills" id="dev-filter-pills" role="tablist" aria-label="Filtrar tickets por estado">
+            <button class="cat-pill active" data-dev-filter="all" type="button">Todos <span class="dev-pill-count" data-count="all">0</span></button>
+            <button class="cat-pill" data-dev-filter="active" type="button">Activos <span class="dev-pill-count" data-count="active">0</span></button>
+            <button class="cat-pill" data-dev-filter="pr_ready" type="button">PR Listo <span class="dev-pill-count" data-count="pr_ready">0</span></button>
+            <button class="cat-pill" data-dev-filter="backlog" type="button">Backlog <span class="dev-pill-count" data-count="backlog">0</span></button>
+            <button class="cat-pill" data-dev-filter="done" type="button">Completados / Fallidos <span class="dev-pill-count" data-count="done">0</span></button>
+          </div>
+        </div>
+
+        <div id="dev-workspace" class="dev-workspace">
+          <div id="dev-ticket-list" class="dev-ticket-list" aria-live="polite"></div>
+          <aside id="dev-detail-panel" class="dev-detail-panel glass" aria-live="polite">
+            <div class="dev-detail-empty">
+              <div class="dev-detail-empty-ico">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+              </div>
+              <strong>Selecciona un ticket</strong>
+              <span class="muted">Inspecciona la especificación, consola SSE en vivo, feedback de PR o merge squash a main.</span>
+            </div>
+          </aside>
+        </div>
+      </section>
+
+      <!-- ====================================================
            VISTA 3 · OPERACIONES (Acciones Reales + Timeline)
            ==================================================== -->
       <section id="tab-ops" class="tab-panel">
@@ -358,7 +451,7 @@
       </section>
     </main>
 
-    <!-- Navegación inferior flotante móvil (3 secciones + Buscar/Comandos) -->
+    <!-- Navegación inferior flotante móvil (4 secciones + Buscar/Comandos) -->
     <nav class="bottom-nav glass" aria-label="Navegación móvil">
       <button class="bottom-nav-btn active" data-tab="center" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><rect x="14" y="14" width="7" height="7" rx="1.8"/></svg>
@@ -366,11 +459,15 @@
       </button>
       <button class="bottom-nav-btn" data-tab="office" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 21h18M5 21V5l7-2 7 2v16M9 21v-5h6v5M9 8h2M13 8h2M9 12h2M13 12h2"/></svg>
-        <span>Oficina IA</span>
+        <span>Oficina</span>
+      </button>
+      <button class="bottom-nav-btn" data-tab="dev" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14" y1="4" x2="10" y2="20"/></svg>
+        <span>Dev</span>
       </button>
       <button class="bottom-nav-btn" data-tab="ops" type="button">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2L4.5 13H11l-1 9 9.5-11H13z"/></svg>
-        <span>Operaciones</span>
+        <span>Ops</span>
       </button>
       <button id="bottom-cmdk-btn" class="bottom-nav-btn bottom-nav-cmdk" type="button" aria-label="Buscar o ejecutar comandos">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
@@ -418,7 +515,7 @@
     <div class="cmdk-modal glass" role="dialog" aria-modal="true" aria-label="Paleta de comandos">
       <div class="cmdk-input-wrap">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-        <input id="cmdk-input" type="text" placeholder="Escribe un servicio, 'clave nextcloud', 'logs jellyfin', 'tailscale', 'backup'…" autocomplete="off" spellcheck="false">
+        <input id="cmdk-input" type="text" placeholder="Servicio, 'clave nextcloud', 'logs jellyfin', 'dev studio', 'nuevo ticket', 'T-#1'…" autocomplete="off" spellcheck="false">
         <kbd class="kbd">ESC</kbd>
       </div>
       <div id="cmdk-list" class="cmdk-list" role="listbox"></div>
@@ -447,5 +544,6 @@
 
   <script src="/static/app.js"></script>
   <script src="/static/office.js"></script>
+  <script src="/static/devstudio.js"></script>
 </body>
 </html>

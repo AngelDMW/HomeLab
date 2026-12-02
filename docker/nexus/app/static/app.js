@@ -335,18 +335,26 @@
     }
   });
 
-  /* ---------------- Navegación de 3 Vistas ---------------- */
+  /* ---------------- Navegación de 4 Vistas ---------------- */
   function switchTab(tabName) {
-    if (!['center', 'office', 'ops'].includes(tabName)) return;
+    if (!['center', 'office', 'dev', 'ops'].includes(tabName)) return;
+    const prevTab = state.tab;
     state.tab = tabName;
     $$('.tab-panel').forEach((p) => p.classList.toggle('active', p.id === `tab-${tabName}`));
     $$('[data-tab]').forEach((btn) => btn.classList.toggle('active', btn.dataset.tab === tabName));
+    if (prevTab === 'dev' && tabName !== 'dev') {
+      window.nexusDevStudio?.onTabDeactivated?.();
+    }
+    if (tabName === 'dev') {
+      window.nexusDevStudio?.onTabActivated?.();
+    }
     if (tabName === 'ops') loadActivity(false);
     if (tabName === 'office') {
       loadOverview(false);
       loadActivity(false);
     }
   }
+  window.nexusSwitchTab = switchTab;
 
   $$('[data-tab]').forEach((btn) => {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -405,6 +413,7 @@
       loadActivity(force),
     ]);
     loadStatuses();
+    window.nexusDevStudio?.refresh?.();
     startPolling();
   }
 
@@ -555,7 +564,39 @@
         : 'Sistema óptimo';
       setDot($('#pulse-gitops-dot'), 'ok');
     }
+
+    // 6) Dev Factory (Dev Studio)
+    const df = ov.dev_factory || {};
+    const dfCard = $('#pulse-dev-factory');
+    if (dfCard) {
+      const dfVal = $('#pulse-dev-val');
+      const dfSub = $('#pulse-dev-sub');
+      const dfDot = $('#pulse-dev-dot');
+      if (!df.reachable) {
+        dfCard.classList.remove('pulse-danger');
+        if (dfVal) dfVal.textContent = 'Offline';
+        if (dfSub) dfSub.textContent = 'Dev Factory :8007';
+        setDot(dfDot, 'bad');
+      } else if (df.kill_switch) {
+        dfCard.classList.add('pulse-danger');
+        if (dfVal) dfVal.textContent = 'KILL ACTIVO';
+        if (dfSub) dfSub.textContent = `${df.active_runs ?? 0} runs · ${df.pr_ready_count ?? 0} PR`;
+        setDot(dfDot, 'bad');
+      } else {
+        dfCard.classList.remove('pulse-danger');
+        const runs = Number(df.active_runs || 0);
+        const prs = Number(df.pr_ready_count || 0);
+        if (dfVal) dfVal.textContent = `${runs} run${runs === 1 ? '' : 's'} · ${prs} PR`;
+        if (dfSub) {
+          dfSub.textContent = prs > 0
+            ? 'PR listo en Dev Studio'
+            : (runs > 0 ? 'Worker en ejecución' : 'Dev Studio operativo');
+        }
+        setDot(dfDot, prs > 0 ? 'warn' : 'ok');
+      }
+    }
   }
+  window.nexusRefreshOverview = loadOverview;
 
   function setDot(el, cls) {
     if (!el) return;
@@ -638,6 +679,10 @@
     const officeNav = document.querySelector('[data-tab="office"]');
     if (officeNav) officeNav.click();
     else switchTab('office');
+  });
+
+  $('#pulse-dev-factory')?.addEventListener('click', () => {
+    switchTab('dev');
   });
 
   /* ---------------- VISTA 1: Cuadrícula de Servicios ---------------- */
@@ -1475,6 +1520,8 @@
   function closeModal() {
     $('#modal-backdrop')?.classList.add('hidden');
   }
+  window.nexusOpenModal = openModal;
+  window.nexusCloseModal = closeModal;
   $('#modal-close')?.addEventListener('click', closeModal);
   $('#modal-backdrop')?.addEventListener('click', (e) => {
     if (e.target.id === 'modal-backdrop') closeModal();
@@ -1606,6 +1653,30 @@
         run: () => document.querySelector('[data-tab="office"]')?.click(),
       },
       {
+        keys: 'vista dev studio factory actions tickets pr',
+        icon: '🛠️',
+        title: 'Ir a Vista Dev Studio',
+        sub: 'Tablero de tickets, consola SSE y flujo de PRs',
+        tag: 'Dev Studio',
+        run: () => switchTab('dev'),
+      },
+      {
+        keys: 'nuevo ticket crear dev studio issue dispatch',
+        icon: '➕',
+        title: 'Nuevo Ticket · Dev Studio',
+        sub: 'Crear ticket Markdown y despachar a GitHub Actions',
+        tag: 'Dev Studio',
+        run: () => window.nexusDevStudio?.openNewTicketModal?.(),
+      },
+      {
+        keys: 'kill switch parar detener emergencia dev studio',
+        icon: '🛑',
+        title: 'Kill Switch · Dev Studio',
+        sub: 'Bloquear o reanudar despachos de workers (2 pasos)',
+        tag: 'Dev Studio',
+        run: () => window.nexusDevStudio?.triggerKillSwitch?.(),
+      },
+      {
         keys: 'vista operaciones timeline actividad',
         icon: '⚡',
         title: 'Ir a Vista Operaciones',
@@ -1631,9 +1702,27 @@
       });
     });
 
+    // Tickets recientes de Dev Studio (T-#id)
+    const devTickets = window.nexusDevStudio?.getRecentTickets?.() || [];
+    const ticketMatches = devTickets.filter((t) => {
+      if (!q) return false;
+      const hay = `t-#${t.id} t-${t.id} #${t.id} ticket ${t.title || ''} ${t.project_slug || ''} ${t.status || ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+    const ticketsToShow = q ? ticketMatches.slice(0, 6) : devTickets.slice(0, 3);
+    ticketsToShow.forEach((t) => {
+      entries.push({
+        icon: '🎫',
+        title: `T-#${t.id} · ${t.title || 'Ticket'}`,
+        sub: `${t.project_slug || 'dev'} · ${t.status || 'backlog'}${t.pr_number ? ` · PR #${t.pr_number}` : ''}`,
+        tag: 'Ticket',
+        run: () => window.nexusDevStudio?.openTicketById?.(t.id),
+      });
+    });
+
     staticCmds
       .filter((c) => !q || c.keys.includes(q) || c.title.toLowerCase().includes(q))
-      .slice(0, q ? 6 : 5)
+      .slice(0, q ? 6 : 6)
       .forEach((c) => entries.push(c));
 
     // Si hay búsqueda de texto que coincide con algún servicio de Nodo 1, ofrecer también "Ver logs" y "Copiar clave"

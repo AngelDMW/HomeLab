@@ -123,14 +123,14 @@ Cómo funciona:
 
 ### 3.4 Mission Control v2: Pulso, Drawer de Logs, Operaciones y Paleta `Cmd+K`
 
-Nexus v2 organiza toda la operativa en **3 vistas** (`Centro`, `Oficina IA`, `Operaciones`) con ergonomía nativa para **Mac (`1280×800`)** y **iPhone 12 mini (`375px`)**:
+Nexus v2 organiza toda la operativa en **4 vistas** (`Centro`, `Oficina IA`, `Dev Studio`, `Operaciones`) con ergonomía nativa para **Mac (`1280×800`)** y **iPhone 12 mini (`375px`)**:
 
-- **Banda de Pulso en Vivo (`Centro`):** 5 indicadores clicables en tiempo real —SSD Nodo 1, RAM N1/N2, Sentinel (`15` sondas L7), último Backup 3-2-1 y Propuestas/GitOps— actualizados vía `GET /api/nexus/overview` (12 s) y `GET /api/status-all` (25 s).
+- **Banda de Pulso en Vivo (`Centro`):** 6 indicadores clicables en tiempo real —SSD Nodo 1, RAM N1/N2, Sentinel (`16` sondas L7), último Backup 3-2-1, Propuestas/GitOps y Dev Factory (`active_runs` / `pr_ready_count` / `kill_switch`)— actualizados vía `GET /api/nexus/overview` (12 s) y `GET /api/status-all` (25 s).
 - **Drawer lateral de Logs y Reinicio seguro:** cada tarjeta de servicio abre un panel deslizable con las últimas 60 líneas de logs en vivo (`GET /api/nexus/ops/logs/{service}`) y reinicio de contenedor en 2 pasos con confirmación armada (`POST /api/nexus/ops/restart/{service}`).
 - **Paleta global `Cmd/Ctrl + K` (Spotlight):** abre servicios, copia claves cifradas (`clave nextcloud`), consulta logs (`logs jellyfin`), cambia LAN/Tailscale o dispara acciones de clúster desde el teclado o desde el botón rápido **Buscar** de la barra flotante móvil.
 - **Consola del Director y GitOps (`Oficina IA`):** permite enviar consultas al Director o directivas GitOps (`/dev`), revisar últimos commits, aprobar propuestas de Architect y verificar el historial de respaldos 3-2-1.
 - **Panel de Operaciones y Timeline Vivo (`Operaciones`):** tarjetas de ejecución directa (auditoría Sentinel 15 sondas, respaldo 3-2-1, limpieza de caché Docker, gestión CRUD de bóveda) con consola integrada y timeline filtrable (`Todo`, `GitOps`, `Backups`, `IA Corp`, `Sentinel`).
-- **Fluidez PWA y ahorro de batería:** `viewport-fit=cover` con safe areas para notch y barra inferior, cero desbordamiento horizontal, transiciones GPU (`opacity`/`transform` a 60 fps), *skeleton loaders* en la primera carga, toasts discretos con tono semántico, pausa automática del polling cuando la pestaña pasa a segundo plano (`document.visibilityState`) con refresco instantáneo al volver, y Service Worker `nexus-shell-v4` con purga automática de cachés anteriores.
+- **Fluidez PWA y ahorro de batería:** `viewport-fit=cover` con safe areas para notch y barra inferior, cero desbordamiento horizontal, transiciones GPU (`opacity`/`transform` a 60 fps), *skeleton loaders* en la primera carga, toasts discretos con tono semántico, pausa automática del polling cuando la pestaña pasa a segundo plano (`document.visibilityState`) con refresco instantáneo al volver, y Service Worker `nexus-shell-v5` con purga automática de cachés anteriores y bypass limpio para streams SSE.
 
 ### 3.5 🏢 Oficina IA (HomeLab Corp Live)
 
@@ -144,6 +144,18 @@ Nueva pestaña disponible en la barra lateral de macOS y en la barra inferior de
 - **Ligereza:** toda la renderización es **SVG animado + CSS/JS del navegador**. No hay librerías gráficas ni dependencias Node nuevas; `homelab-nexus` sigue con `mem_limit: 192m` (consumo observado ~45 MB).
 - **Móvil:** en pantallas ≤860 px el escenario SVG se sustituye por tarjetas táctiles con el mismo avatar, estado, burbuja y acceso a la ficha.
 - **Seguridad:** los endpoints están tras la cookie HttpOnly de Nexus. `CORP_INTERNAL_TOKEN` solo se usa como cabecera `X-Corp-Token` hacia `corp-tools-api`; jamás se devuelve al navegador ni se escribe en logs o Git.
+
+### 3.6 🛠️ Dev Studio (HomeLab Dev Factory — Fase 2)
+
+Cuarta vista dedicada al flujo autónomo de desarrollo sobre **HomeLab Dev Factory (`:8007`)**, construida sin librerías externas (`static/devstudio.js` + `static/devstudio.css`) y conectada vía el puente autenticado `/api/nexus/dev/*`:
+
+- **Cabecera operativa:** selector de proyecto (`el-patio` activo; `dressme` y `homelab` con badge de estado), medidor compacto de **Minutos Actions del mes** (`used / budget` con barra de progreso), contador de runs activos, botón **`Kill Switch`** con confirmación en 2 pasos (y banner rojo cuando está activo) y botón primario **`+ Nuevo Ticket`** (Proyecto, Título, Spec Markdown, píldoras `verify_scope` `api|web|mobile|all`, modelo OpenRouter opcional y acción *Guardar en Backlog* o *Crear y Despachar ahora*).
+- **Tablero + Panel de Detalle + Consola SSE en Vivo:** lista filtrable (`Todos`, `Activos`, `PR Listo`, `Backlog`, `Completados/Fallidos`). Al seleccionar un ticket muestra `T-#id`, rama `agent/t-<id>` copiable, enlaces directos a Issue/PR/Actions, intentos y duración.
+  - En `backlog` / `failed` / `cancelled`: acción **`Despachar a Actions`**.
+  - En `queued` / `running`: **`Cancelar Run`** (2 pasos) + **Consola de Pasos SSE en Vivo** (`EventSource('/api/nexus/dev/tickets/{id}/stream')`) con cierre automático al cambiar de vista/ticket, al pasar la pestaña a segundo plano o al alcanzar un estado terminal (`pr_ready`, `failed`, `done`).
+  - En `pr_ready`: caja **`Pedir Cambios (Feedback)`** (re-ejecuta el worker sobre la misma rama) y botón **`Merge Squash a main`** con confirmación en 2 pasos.
+- **Paleta `Cmd+K` y móvil `375px`:** comandos rápidos `dev studio`, `nuevo ticket`, `kill switch` y salto directo a tickets recientes (`T-#id`). Barra flotante móvil compactada a 5 accesos (`Centro`, `Oficina`, `Dev`, `Ops`, `Buscar`) sin desbordamiento horizontal.
+
 
 ---
 
@@ -268,6 +280,7 @@ CORP_INTERNAL_TOKEN=<token-interno-de-corp-tools-api>
 | `CORP_INTERNAL_TOKEN` | Sí* | Token interno enviado como `X-Corp-Token`. Copiar de `docker/ai-corp/.env`; sin él la oficina queda en modo degradado |
 | `CORP_DIRECTOR_URL` | No | Webhook del Director (por defecto `http://192.168.1.4:5678/webhook/director`) |
 | `SENTINEL_URL` | No | Base de Sentinel AI (por defecto `http://192.168.1.3:9090`) |
+| `DEV_FACTORY_URL` | No | Base de HomeLab Dev Factory en Nodo 2 (por defecto `http://192.168.1.4:8007`) |
 
 \* Obligatorio para los datos vivos de Oficina IA; el resto de Nexus sigue funcionando sin él.
 

@@ -1,6 +1,6 @@
 # Dual-Node Hybrid HomeLab Infrastructure
 
-A self-hosted platform that separates always-on infrastructure from a 24/7 AI compute and storage tier. Node 1 runs Debian 12 and 22 containers for DNS, private cloud, photos, media, security and operations on a Dell OptiPlex 5040. Node 2 runs the HomeLab Corp AI organization, Immich machine learning and the NFSv4 cold-storage export on an AMD FX-8300. Remote access goes through a Tailscale tailnet, with no inbound ports exposed to the internet. Sentinel AI watches 15 L7 probes, Nexus provides the personal command center, and the Telegram bot exposes the whole cluster through natural language.
+A self-hosted platform that separates always-on infrastructure from a 24/7 AI compute and storage tier. Node 1 runs Debian 12 and 22 containers for DNS, private cloud, photos, media, security and operations on a Dell OptiPlex 5040. Node 2 runs the HomeLab Corp AI organization, Immich machine learning and the NFSv4 cold-storage export on an AMD FX-8300. Remote access goes through a Tailscale tailnet, with no inbound ports exposed to the internet. Sentinel AI watches 16 L7 probes, Nexus provides the 4-view personal command center (including Dev Studio for GitHub Actions workers), and the Telegram bot exposes the whole cluster through natural language.
 
 ## System Architecture
 
@@ -170,7 +170,8 @@ HomeLab/
 │   │   ├── docker-compose.yml
 │   │   ├── Dockerfile            nextcloud:latest + ffmpeg
 │   │   └── .env.example          NEXTCLOUD_DB_PASSWORD
-│   ├── nexus/                    Personal command center and encrypted vault
+│   ├── dev-factory/              Hybrid Dev Factory orchestrator (:8007 on Node 2)
+│   ├── nexus/                    4-view command center (Centro, Oficina IA, Dev Studio, Ops) & vault
 │   │   ├── app/
 │   │   ├── data/                 SQLite state (ignored)
 │   │   ├── Dockerfile

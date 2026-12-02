@@ -1,10 +1,12 @@
-const CACHE = 'nexus-shell-v4';
+const CACHE = 'nexus-shell-v5';
 const SHELL = [
   '/',
   '/static/styles.css',
   '/static/office.css',
+  '/static/devstudio.css',
   '/static/app.js',
   '/static/office.js',
+  '/static/devstudio.js',
   '/manifest.json',
   '/icon-192.png',
 ];
@@ -29,6 +31,10 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/')) {
+    const accept = req.headers.get('accept') || '';
+    if (accept.includes('text/event-stream') || url.pathname.endsWith('/stream')) {
+      return;
+    }
     event.respondWith(
       fetch(req).catch(() =>
         new Response(JSON.stringify({ detail: 'offline' }), {

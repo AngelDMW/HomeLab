@@ -17,6 +17,8 @@ from typing import Any
 
 import httpx
 
+from .dev_factory import fetch_dev_factory_tickets, get_dev_factory_overview_summary
+
 SENTINEL_URL = os.environ.get("SENTINEL_URL", "http://192.168.1.3:9090").rstrip("/")
 CORP_API_URL = os.environ.get("CORP_API_URL", "http://192.168.1.4:8006").rstrip("/")
 DIRECTOR_URL = os.environ.get(
@@ -258,11 +260,12 @@ async def get_overview(*, force_refresh: bool = False) -> dict[str, Any]:
         follow_redirects=True,
         headers={"User-Agent": "HomeLab-Nexus/2.0"},
     ) as client:
-        sentinel_res, backup_res, proposals_res, commits_res = await asyncio.gather(
+        sentinel_res, backup_res, proposals_res, commits_res, dev_factory_summary = await asyncio.gather(
             _fetch_sentinel_state(client, force_refresh=force_refresh),
             _get_json(client, f"{CORP_API_URL}/api/tools/backup/history", params={"limit": 5}, headers=corp_hdrs),
             _get_json(client, f"{CORP_API_URL}/api/ledger/proposals", params={"limit": 20}, headers=corp_hdrs),
             _get_json(client, f"{CORP_API_URL}/api/tools/repo/history", params={"limit": 5}, headers=corp_hdrs),
+            get_dev_factory_overview_summary(force_refresh=force_refresh),
         )
 
     sentinel_ok = bool(sentinel_res.get("ok"))
@@ -469,9 +472,11 @@ async def get_overview(*, force_refresh: bool = False) -> dict[str, Any]:
             "pending_proposals": pending_proposals[:10],
             "recent_commits": recent_commits,
         },
+        "dev_factory": dev_factory_summary,
         "sources": {
             "sentinel": sentinel_ok,
             "corp_api": corp_reachable,
+            "dev_factory": bool(dev_factory_summary.get("reachable")),
         },
     }
     _cache_set("overview", result, OVERVIEW_TTL)
@@ -837,11 +842,12 @@ async def get_activity(limit: int = 40, *, force_refresh: bool = False) -> dict[
         follow_redirects=True,
         headers={"User-Agent": "HomeLab-Nexus/2.0"},
     ) as client:
-        ledger_res, commits_res, backups_res, sentinel_res = await asyncio.gather(
+        ledger_res, commits_res, backups_res, sentinel_res, dev_factory_res = await asyncio.gather(
             _get_json(client, f"{CORP_API_URL}/api/ledger/summary", params={"limit": 15}, headers=corp_hdrs),
             _get_json(client, f"{CORP_API_URL}/api/tools/repo/history", params={"limit": 12}, headers=corp_hdrs),
             _get_json(client, f"{CORP_API_URL}/api/tools/backup/history", params={"limit": 10}, headers=corp_hdrs),
             _fetch_sentinel_state(client, force_refresh=force_refresh),
+            fetch_dev_factory_tickets(limit=15),
         )
 
     events: list[tuple[float, dict[str, Any]]] = []
@@ -953,6 +959,45 @@ async def get_activity(limit: int = 40, *, force_refresh: bool = False) -> dict[
                 "meta": {"id": rep.get("id"), "component": comp, "tier": rep.get("tier")},
             }))
 
+    # 5) Tickets y runs recientes de HomeLab Dev Factory
+    dev_factory_ok, dev_tickets = dev_factory_res
+    if dev_factory_ok:
+        for t in dev_tickets:
+            tid = t.get("id")
+            title = _short(t.get("title"), 140)
+            if tid is None and not title:
+                continue
+            project_slug = str(t.get("project_slug") or "dev-factory").strip()
+            status = str(t.get("status") or "unknown").strip()
+            pr_number = t.get("pr_number")
+            pr_url = t.get("pr_url")
+            attempts = t.get("attempts")
+            parts = [f"Proyecto: {project_slug}", f"Estado: {status}"]
+            if pr_number:
+                parts.append(f"PR #{pr_number}")
+            if isinstance(attempts, int) and attempts > 0:
+                parts.append(f"Intentos: {attempts}")
+            if t.get("last_error"):
+                parts.append(_short(t.get("last_error"), 90))
+            epoch, iso = _to_iso_ts(t.get("updated_at") or t.get("created_at"))
+            events.append((epoch, {
+                "ts": iso,
+                "category": "dev_factory",
+                "source": f"Dev Factory · {project_slug}",
+                "title": f"T-#{tid} · {title}" if tid is not None else title,
+                "summary": " · ".join(parts),
+                "status": status,
+                "meta": {
+                    "ticket_id": tid,
+                    "project_slug": project_slug,
+                    "pr_number": pr_number,
+                    "pr_url": pr_url,
+                    "branch_name": t.get("branch_name"),
+                    "github_run_id": t.get("github_run_id"),
+                    "attempts": attempts,
+                },
+            }))
+
     # Orden cronológico descendente real (más reciente primero), sin entradas vacías.
     events.sort(key=lambda pair: pair[0], reverse=True)
     ordered = [item for _, item in events[:limit]]
@@ -966,6 +1011,7 @@ async def get_activity(limit: int = 40, *, force_refresh: bool = False) -> dict[
         "sources": {
             "sentinel": bool(sentinel_res.get("ok")),
             "corp_api": corp_ok,
+            "dev_factory": bool(dev_factory_ok),
         },
         "events": ordered,
     }

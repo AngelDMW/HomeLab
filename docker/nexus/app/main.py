@@ -15,6 +15,7 @@ from .db import _utcnow, db, init_db, row_to_dict
 from .seed import seed_if_empty
 from .status import check_many
 from .corp_office import dispatch_command, get_office_state
+from .dev_factory import router as dev_factory_router
 from .control_plane import (
     execute_action,
     get_activity,
@@ -27,6 +28,7 @@ APP_DIR = os.path.dirname(__file__)
 STATIC_DIR = os.path.join(APP_DIR, "static")
 
 app = FastAPI(title="HomeLab Nexus", docs_url=None, redoc_url=None)
+app.include_router(dev_factory_router)
 
 
 class LoginBody(BaseModel):

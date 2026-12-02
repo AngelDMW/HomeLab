@@ -254,9 +254,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$(git status --porcelain)" ]; then
-            gh issue comment "$ISSUE_NUMBER" --body "### HomeLab Dev Factory — No Changes Produced
-
-Verification passed, but the agent produced no file modifications on branch \`${BRANCH_NAME}\`."
+            gh issue comment "$ISSUE_NUMBER" --body "$(printf '### HomeLab Dev Factory — No Changes Produced\n\nVerification passed, but the agent produced no file modifications on branch `%s`.' "$BRANCH_NAME")"
             exit 1
           fi
 

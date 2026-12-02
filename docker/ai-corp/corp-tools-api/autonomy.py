@@ -33,6 +33,7 @@ TG_CHAT = os.getenv("CORP_TELEGRAM_CHAT_ID", "")
 OFFLOAD = "/mnt/storage/homelab-offload"
 BACKUP_ROOT = os.path.join(OFFLOAD, "backups-criticos")
 N8N_DB = os.path.join(OFFLOAD, "ai-corp/n8n/.n8n/database.sqlite")
+DEV_FACTORY_DB = os.path.join(OFFLOAD, "dev-factory/dev_ledger.sqlite3")
 N8N_WORKFLOWS_SRC = os.getenv(
     "N8N_WORKFLOWS_SRC", "/home/mrdavid/HomeLab-node2/ai-corp/workflows"
 )
@@ -533,6 +534,15 @@ async def tools_backup(body: dict, x_corp_token: str = Header(default="")) -> di
                 with sqlite3.connect(os.path.join(destination, "n8n_database.sqlite3"), timeout=20) as target:
                     origin.backup(target)
             files_copied.append("n8n_database.sqlite3")
+        if os.path.isfile(DEV_FACTORY_DB):
+            dev_dst = os.path.join(destination, "dev_ledger.sqlite3")
+            with sqlite3.connect(f"file:{DEV_FACTORY_DB}?mode=ro", uri=True, timeout=20) as origin:
+                with sqlite3.connect(dev_dst, timeout=20) as target:
+                    origin.backup(target)
+            chk = sqlite3.connect(dev_dst, timeout=10).execute("PRAGMA integrity_check").fetchone()[0]
+            if chk != "ok":
+                raise RuntimeError(f"integrity_check dev_ledger.sqlite3 devolvió {chk}")
+            files_copied.append("dev_ledger.sqlite3")
         if os.path.isdir(N8N_WORKFLOWS_SRC):
             wf_dir = os.path.join(destination, "workflows")
             os.makedirs(wf_dir, exist_ok=True)
@@ -560,7 +570,8 @@ async def tools_backup(body: dict, x_corp_token: str = Header(default="")) -> di
     manifest["files"] = files
     manifest["n8n_copied_from"] = "nodo2:/mnt/storage/homelab-offload/ai-corp/n8n"
     required = ("immich_postgres.dump", "nextcloud_config.php",
-                "sentinel.sqlite3", "nexus.sqlite3", "n8n_database.sqlite3", "workflows/")
+                "sentinel.sqlite3", "nexus.sqlite3", "n8n_database.sqlite3",
+                "dev_ledger.sqlite3", "workflows/")
     missing = [name for name in required
                if not files.get(name, {}).get("nonempty")]
     manifest["missing_or_empty"] = missing

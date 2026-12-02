@@ -61,7 +61,7 @@ manifest = {
     "destination": "nodo2:/mnt/storage/homelab-offload/backups-criticos",
     "files": files,
     "missing_or_empty": missing,
-    "note": "n8n workflows y ledger se añaden desde el Nodo 2; /media, Nextcloud data e Immich library NO se incluyen",
+    "note": "n8n workflows, corp_ledger y dev_ledger.sqlite3 (Dev Factory) se añaden desde el Nodo 2; /media, Nextcloud data e Immich library NO se incluyen",
 }
 with open(os.path.join(dst, "manifest.json"), "w", encoding="utf-8") as fh:
     json.dump(manifest, fh, ensure_ascii=False, indent=2)

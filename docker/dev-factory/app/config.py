@@ -1,0 +1,14 @@
+import os
+from pathlib import Path
+
+DATA_DIR = Path(os.getenv("DEV_FACTORY_DATA_DIR", "/app/data"))
+DB_PATH = DATA_DIR / "dev_ledger.sqlite3"
+
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
+OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+CORP_INTERNAL_TOKEN = os.getenv("CORP_INTERNAL_TOKEN", "").strip()
+DEV_FACTORY_DEFAULT_MODEL = os.getenv("DEV_FACTORY_DEFAULT_MODEL", "google/gemini-2.5-flash").strip()
+
+POLLER_INTERVAL_SEC = int(os.getenv("DEV_FACTORY_POLLER_INTERVAL", "10"))
+SSE_POLL_INTERVAL_SEC = int(os.getenv("DEV_FACTORY_SSE_INTERVAL", "6"))
+POLLER_LOCK_PATH = os.getenv("DEV_FACTORY_POLLER_LOCK", "/tmp/dev_factory_poller.lock")

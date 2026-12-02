@@ -1,0 +1,24 @@
+services:
+  dev-factory-api:
+    build: .
+    container_name: dev-factory-api
+    restart: unless-stopped
+    mem_limit: 256m
+    ports:
+      - "8007:8007"
+    volumes:
+      - /mnt/storage/homelab-offload/dev-factory:/app/data
+    env_file:
+      - .env
+    command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8007", "--workers", "2"]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request, json; r=urllib.request.urlopen('http://127.0.0.1:8007/health', timeout=5); d=json.loads(r.read()); assert r.status==200 and d.get('ok') is True"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

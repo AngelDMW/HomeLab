@@ -536,6 +536,31 @@ def probe_node2_ai_corp():
     }
 
 
+def probe_node2_dev_factory():
+    """Sonda L7 del orquestador HomeLab Dev Factory en el Nodo 2 (:8007)."""
+    url = "http://192.168.1.4:8007/health"
+    r = _http_get(url, max_text=800)
+    body = {}
+    try:
+        if r.get("text"):
+            body = json.loads(r["text"])
+    except Exception:
+        pass
+    ok = bool(r.get("ok") and r.get("status_code") == 200 and body.get("ok") is True)
+    return {
+        "name": "Nodo 2 Dev Factory (:8007)",
+        "host": settings.node2_host,
+        "port": 8007,
+        "url": url,
+        "ok": ok,
+        "status_code": r.get("status_code"),
+        "details": {k: body.get(k) for k in ("ok", "service", "ledger") if k in body},
+        "latency_ms": r.get("latency_ms"),
+        "status": "ok" if ok else "down",
+        "error": None if ok else (r.get("error") or "dev-factory-api /health no respondió ok:true"),
+    }
+
+
 def probe_homelab_nexus():
     """Sonda L7 de HomeLab Nexus (panel de servicios, puerto 8888 en Nodo 1)."""
     r = _http_get('http://192.168.1.3:8888/health', max_text=800)
@@ -573,6 +598,7 @@ def run_all_probes():
         ('node2_portainer', probe_node2_portainer),
         ('node2_immich_ml', probe_node2_immich_ml),
         ('node2_ai_corp', probe_node2_ai_corp),
+        ('node2_dev_factory', probe_node2_dev_factory),
         ('node2_metrics', probe_node2_metrics),
     ]:
         try:

@@ -1,0 +1,286 @@
+name: HomeLab Dev Factory Worker
+
+on:
+  workflow_dispatch:
+    inputs:
+      ticket_id:
+        description: 'HomeLab Dev Factory Ticket ID'
+        required: true
+        type: string
+      issue_number:
+        description: 'GitHub Issue number'
+        required: true
+        type: string
+      branch_name:
+        description: 'Target agent branch (e.g. agent/t-1)'
+        required: true
+        type: string
+      verify_scope:
+        description: 'Verification scope'
+        required: true
+        default: 'api'
+        type: choice
+        options:
+          - api
+          - web
+          - mobile
+          - all
+      model:
+        description: 'OpenRouter model identifier'
+        required: false
+        default: 'google/gemini-2.5-flash'
+        type: string
+      mode:
+        description: 'Execution mode'
+        required: false
+        default: 'implement'
+        type: choice
+        options:
+          - implement
+          - feedback
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: dev-factory-${{ inputs.branch_name }}
+  cancel-in-progress: true
+
+jobs:
+  implement-and-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      TICKET_ID: ${{ inputs.ticket_id }}
+      ISSUE_NUMBER: ${{ inputs.issue_number }}
+      BRANCH_NAME: ${{ inputs.branch_name }}
+      VERIFY_SCOPE: ${{ inputs.verify_scope }}
+      MODEL_ID: ${{ inputs.model }}
+      MODE: ${{ inputs.mode }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure Git and prepare agent branch
+        run: |
+          set -euo pipefail
+          if [ "$BRANCH_NAME" = "main" ] || [ "$BRANCH_NAME" = "master" ]; then
+            echo "ERROR: Refusing to operate directly on protected branch '$BRANCH_NAME'." >&2
+            exit 1
+          fi
+          git config user.name "HomeLab Dev Bot"
+          git config user.email "dev-bot@homelab.local"
+          git fetch origin
+          if git ls-remote --exit-code --heads origin "$BRANCH_NAME" >/dev/null 2>&1; then
+            echo "Checking out existing remote branch $BRANCH_NAME"
+            git checkout -B "$BRANCH_NAME" "origin/$BRANCH_NAME"
+            git pull --ff-only origin "$BRANCH_NAME" || true
+          else
+            echo "Creating new branch $BRANCH_NAME from origin/main"
+            git checkout -B "$BRANCH_NAME" origin/main
+          fi
+
+      - name: Setup Node.js (OpenCode CLI + JS apps)
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup uv and Python for API
+        if: ${{ inputs.verify_scope == 'api' || inputs.verify_scope == 'all' }}
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: 'apps/api/uv.lock'
+
+      - name: Install API dependencies
+        if: ${{ inputs.verify_scope == 'api' || inputs.verify_scope == 'all' }}
+        working-directory: apps/api
+        run: uv sync --frozen
+
+      - name: Cache Web npm dependencies
+        if: ${{ inputs.verify_scope == 'web' || inputs.verify_scope == 'all' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-web-npm-${{ hashFiles('apps/web/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-web-npm-
+
+      - name: Install Web dependencies
+        if: ${{ inputs.verify_scope == 'web' || inputs.verify_scope == 'all' }}
+        working-directory: apps/web
+        run: npm ci
+
+      - name: Cache Mobile npm dependencies
+        if: ${{ inputs.verify_scope == 'mobile' || inputs.verify_scope == 'all' }}
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-mobile-npm-${{ hashFiles('apps/mobile/package-lock.json') }}
+          restore-keys: ${{ runner.os }}-mobile-npm-
+
+      - name: Install Mobile dependencies
+        if: ${{ inputs.verify_scope == 'mobile' || inputs.verify_scope == 'all' }}
+        working-directory: apps/mobile
+        run: npm ci
+
+      - name: Fetch ticket and PR context
+        run: |
+          set -euo pipefail
+          {
+            echo "# Ticket Context (T-#${TICKET_ID} / Issue #${ISSUE_NUMBER})"
+            echo ""
+            echo "- Mode: ${MODE}"
+            echo "- Branch: ${BRANCH_NAME}"
+            echo "- Verify Scope: ${VERIFY_SCOPE}"
+            echo ""
+            echo "## GitHub Issue"
+            gh issue view "$ISSUE_NUMBER" --json title,body,comments --jq '"# " + .title + "\n\n" + .body + "\n\n### Issue Comments\n" + ([.comments[] | "- " + .author.login + " (" + .createdAt + "):\n" + .body] | join("\n\n"))'
+            echo ""
+            PR_NUM=$(gh pr list --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')
+            if [ -n "$PR_NUM" ]; then
+              echo "## Existing Pull Request #${PR_NUM} Comments"
+              gh pr view "$PR_NUM" --json comments --jq '.comments[-10:][] | "- " + .author.login + " (" + .createdAt + "):\n" + .body + "\n"'
+            fi
+          } > /tmp/ticket_context.md
+          head -n 80 /tmp/ticket_context.md
+
+      - name: Install OpenCode CLI
+        run: |
+          set -euo pipefail
+          npm install -g opencode-ai
+          opencode --version
+
+      - name: Implement and verify (up to 3 attempts)
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "ERROR: OPENROUTER_API_KEY secret is not configured in this repository." >&2
+            exit 1
+          fi
+
+          cat <<'JSON' > /tmp/opencode.json
+          {
+            "$schema": "https://opencode.ai/config.json",
+            "permission": "allow"
+          }
+          JSON
+          export OPENCODE_CONFIG=/tmp/opencode.json
+
+          FULL_MODEL="openrouter/${MODEL_ID}"
+          echo "Using OpenCode model: $FULL_MODEL"
+
+          run_verify() {
+            case "$VERIFY_SCOPE" in
+              api)
+                (cd apps/api && uv run pytest -q)
+                ;;
+              mobile)
+                (cd apps/mobile && npm run typecheck && npm test)
+                ;;
+              web)
+                (cd apps/web && npm run lint && npm run build)
+                ;;
+              all)
+                bash scripts/verify-all.sh
+                ;;
+              *)
+                echo "Unknown verify_scope: $VERIFY_SCOPE" >&2
+                return 1
+                ;;
+            esac
+          }
+
+          PASSED=0
+          LAST_LOG="/tmp/verify_last.log"
+          : > "$LAST_LOG"
+
+          for ATTEMPT in 1 2 3; do
+            echo "========================================"
+            echo "Attempt ${ATTEMPT}/3 (mode=${MODE}, scope=${VERIFY_SCOPE})"
+            echo "========================================"
+
+            PROMPT_FILE="/tmp/agent_prompt_${ATTEMPT}.md"
+            {
+              echo "You are an autonomous software engineer working in the repository AngelDMW/el-patio."
+              echo "Follow these mandatory rules:"
+              echo "1. Read AGENTS.md, docs/01-PRODUCT-SPEC.md, and docs/03-API-CONTRACT.md as needed before making edits."
+              echo "2. Implement ONLY minimal, clean, well-tested changes strictly aligned with the ticket/feedback."
+              echo "3. NEVER modify secrets, .env files, or .github/workflows/."
+              echo "4. Do NOT run git commit or git push; leave your changes in the working tree."
+              echo ""
+              cat /tmp/ticket_context.md
+              if [ "$ATTEMPT" -gt 1 ]; then
+                echo ""
+                echo "## Previous Verification Failure (Attempt $((ATTEMPT - 1)))"
+                echo "Fix the exact error below and ensure verification passes:"
+                echo '```'
+                tail -n 120 "$LAST_LOG"
+                echo '```'
+              fi
+            } > "$PROMPT_FILE"
+
+            opencode run --model "$FULL_MODEL" "$(cat "$PROMPT_FILE")" || true
+
+            # Guard: never allow workflow or secret modifications
+            git checkout -- .github/workflows/ 2>/dev/null || true
+            rm -f .env .env.local 2>/dev/null || true
+
+            echo "--- Running verification (scope=$VERIFY_SCOPE) ---"
+            if run_verify > "$LAST_LOG" 2>&1; then
+              cat "$LAST_LOG"
+              echo "Verification PASSED on attempt ${ATTEMPT}."
+              PASSED=1
+              break
+            else
+              echo "Verification FAILED on attempt ${ATTEMPT}:"
+              tail -n 100 "$LAST_LOG"
+            fi
+          done
+
+          if [ "$PASSED" -ne 1 ]; then
+            ERR_SNIPPET=$(tail -n 80 "$LAST_LOG")
+            gh issue comment "$ISSUE_NUMBER" --body "$(printf '### HomeLab Dev Factory — Verification Failed (3/3 attempts)\n\n- **Branch:** `%s`\n- **Scope:** `%s`\n- **Model:** `%s`\n\n```text\n%s\n```' "$BRANCH_NAME" "$VERIFY_SCOPE" "$MODEL_ID" "$ERR_SNIPPET")"
+            exit 1
+          fi
+
+      - name: Commit, push, and open or update Pull Request
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain)" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "### HomeLab Dev Factory — No Changes Produced
+
+Verification passed, but the agent produced no file modifications on branch \`${BRANCH_NAME}\`."
+            exit 1
+          fi
+
+          # Safety check for forbidden files
+          if git status --porcelain | grep -E '(^|[ /])\.env(\.|$)|\.github/workflows/'; then
+            echo "ERROR: Forbidden files detected in git status." >&2
+            exit 1
+          fi
+
+          git add -A
+          git commit -m "feat(t-${TICKET_ID}): automated implementation for issue #${ISSUE_NUMBER}" -m "Refs #${ISSUE_NUMBER}"
+          git push -u origin "$BRANCH_NAME"
+
+          VERIFY_OUT=$(tail -n 40 /tmp/verify_last.log)
+          DIFF_STAT=$(git diff --stat origin/main..HEAD)
+          ISSUE_TITLE=$(gh issue view "$ISSUE_NUMBER" --json title --jq '.title')
+
+          BODY=$(printf '## Automated Implementation — Ticket T-#%s\n\n- **Issue:** #%s\n- **Branch:** `%s`\n- **Mode:** `%s`\n- **Verify Scope:** `%s`\n- **Model:** `%s`\n\n### Changed Files\n```text\n%s\n```\n\n### Verification Output\n```text\n%s\n```\n\nRefs #%s' \
+            "$TICKET_ID" "$ISSUE_NUMBER" "$BRANCH_NAME" "$MODE" "$VERIFY_SCOPE" "$MODEL_ID" "$DIFF_STAT" "$VERIFY_OUT" "$ISSUE_NUMBER")
+
+          EXISTING_PR=$(gh pr list --head "$BRANCH_NAME" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr comment "$EXISTING_PR" --body "$BODY"
+            echo "Updated existing PR #${EXISTING_PR}"
+          else
+            gh pr create --base main --head "$BRANCH_NAME" --title "$ISSUE_TITLE" --body "$BODY"
+          fi

@@ -32,7 +32,7 @@ A self-hosted platform that separates always-on infrastructure from a 24/7 AI co
 | Seerr               :5055        |   |                                  |
 | Portainer        :9443, :8000    |   |                                  |
 | Sentinel AI         :9090        |   |                                  |
-| Nexus               :8888        |   |                                  |
+| Axiom OS v1.0       :8888        |   |                                  |
 | Telegram bot     host network    |   |                                  |
 |                                  |   |                                  |
 | volumes:                         |   |                                  |
@@ -342,7 +342,7 @@ Commands: `/menu`, `/status`, `/audit`, `/security`, `/media`, `/clear`, `/corp`
 | 1 | Seerr | `5055/tcp` (proxy), `127.0.0.1:5056` | LAN + tailnet | Media requests and HomeFlix UI |
 | 1 | Portainer | `9443/tcp`, `8000/tcp` | LAN + tailnet | Docker management |
 | 1 | Sentinel AI | `9090/tcp` | LAN + tailnet | Digital twin and Mission Control |
-| 1 | Nexus | `8888/tcp` | LAN + tailnet | Personal command center |
+| 1 | Axiom OS v1.0 | `8888/tcp` | LAN + tailnet | Unified command center (replaces retired Nexus) |
 | 1 | Telegram bot | Host network | Outbound only | ChatOps and alerts |
 | 2 | `homelab-corp-n8n` | `5678/tcp` | LAN + tailnet | 9 Corp workflows |
 | 2 | `corp-tools-api` | `8006/tcp` | LAN + tailnet | Tools, ledger and autonomy |
@@ -399,3 +399,9 @@ Current verified baseline (2026-11-21): Sentinel audit `ok:true` with **15/15 pr
 - **Hybrid architecture:** lightweight FastAPI orchestrator `dev-factory-api` on Node 2 (`192.168.1.4:8007`, `mem_limit: 256m`, `uvicorn --workers 2`, JSON log rotation `10m x 3`) with isolated SQLite WAL ledger at `/mnt/storage/homelab-offload/dev-factory/dev_ledger.sqlite3`; heavy repo builds, tests, and headless OpenCode CLI + OpenRouter execution run exclusively in GitHub Actions.
 - **API & Synchronization:** REST + SSE endpoints protected by `X-Corp-Token` (`/api/projects`, `/api/tickets`, `/dispatch`, `/feedback`, `/merge`, `/cancel`, `/stream`, `/api/stats`, `/api/kill-switch`) plus an `fcntl.flock`-guarded background poller across the 2 uvicorn workers. Workflow template versioned at `docker/dev-factory/templates/ai-dev-worker.yml`.
 - **Observability & 3-2-1 Backup:** added `node2_dev_factory` probe to Sentinel AI (**16/16 probes OK, 0 anomalies**) and consistent `sqlite3.backup()` + integrity check of `dev_ledger.sqlite3` to `corp-tools-api` (`autonomy.py`) and `backups-criticos/<ts>/manifest.json`.
+
+
+### Axiom OS v1.0 Cutover to `:8888` & Nexus Retirement (2026-12-02)
+- **Cutover & retirement:** `homelab-nexus` was cleanly retired (`docker compose down`, archived in `docker/nexus/` with full backups in `/home/mrdavid/backups-compose/20261202_nexus_final_retirement/`) and replaced on `:8888` by standalone **Axiom OS v1.0** (`AngelDMW/axiom`, `~45 MiB / 192 MiB`, no Docker socket or SSH mounts).
+- **Sentinel AI aligned:** updated `docker/sentinel/app/probes.py`, `ai_brain.py`, and `corp_api.py` to monitor container `axiom` at `http://192.168.1.3:8888/health`, maintaining **16/16 probes OK and 0 anomalies**.
+- **Dev Factory 4th project:** registered `AngelDMW/axiom` (`enabled`, `supervised`, `ROADMAP.md`) in `dev-factory-api` and added the CI worker template `docker/dev-factory/templates/ai-dev-worker-axiom.yml` (`verify_scope: api | web | all`, mandatory secret guard, validated with PyYAML and `bash -n`).

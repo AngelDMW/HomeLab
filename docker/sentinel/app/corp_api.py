@@ -27,7 +27,7 @@ SAFE_SERVICES = {
     "jellyfin", "jellyseerr", "seerr-theme", "qbittorrent", "radarr", "sonarr",
     "bazarr", "prowlarr", "flaresolverr", "nextcloud", "pihole", "unbound",
     "crowdsec", "threadfin", "homelab-sentinel", "optiplex-chatops",
-    "homelab-nexus", "immich-server", "immich-postgres", "immich-redis",
+    "axiom", "immich-server", "immich-postgres", "immich-redis",
     "corp-tools-api", "homelab-corp-n8n", "immich-machine-learning",
 }
 

@@ -561,8 +561,8 @@ def probe_node2_dev_factory():
     }
 
 
-def probe_homelab_nexus():
-    """Sonda L7 de HomeLab Nexus (panel de servicios, puerto 8888 en Nodo 1)."""
+def probe_axiom():
+    """Sonda L7 de Axiom OS (centro de mando, puerto 8888 en Nodo 1)."""
     r = _http_get('http://192.168.1.3:8888/health', max_text=800)
     body = {}
     try:
@@ -571,14 +571,14 @@ def probe_homelab_nexus():
     except Exception:
         pass
     ok = bool(r.get('ok') and body.get('ok') is True
-              and body.get('service') == 'homelab-nexus')
+              and body.get('service') == 'axiom')
     return {
-        'name': 'HomeLab Nexus',
+        'name': 'Axiom OS',
         'port': 8888,
         'endpoint': '/health',
         'ok': ok,
         'status': 'ok' if ok else 'down',
-        'details': {k: body.get(k) for k in ('ok', 'service') if k in body},
+        'details': {k: body.get(k) for k in ('ok', 'service', 'version', 'db') if k in body},
         'latency_ms': r.get('latency_ms'),
         'error': r.get('error'),
     }
@@ -594,7 +594,7 @@ def run_all_probes():
         ('nextcloud', probe_nextcloud),
         ('immich', probe_immich),
         ('jellyfin', probe_jellyfin),
-        ('homelab_nexus', probe_homelab_nexus),
+        ('axiom', probe_axiom),
         ('node2_portainer', probe_node2_portainer),
         ('node2_immich_ml', probe_node2_immich_ml),
         ('node2_ai_corp', probe_node2_ai_corp),

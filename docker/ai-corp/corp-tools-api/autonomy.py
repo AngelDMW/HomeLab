@@ -38,6 +38,7 @@ N8N_WORKFLOWS_SRC = os.getenv(
     "N8N_WORKFLOWS_SRC", "/home/mrdavid/HomeLab-node2/ai-corp/workflows"
 )
 DOCKER_SOCK = os.getenv("DOCKER_SOCKET", "/var/run/docker.sock")
+OCI_PROVISIONER_DIR = os.getenv("OCI_PROVISIONER_DIR", "/oci-provisioner")
 
 # Empleados: 7 operativos + QA (el Director coordina, no rende cuentas como empleado).
 EMPLOYEES = (
@@ -876,3 +877,131 @@ async def apply_proposal(proposal_id: int, body: dict | None = None,
                    directive="Aprobación de mejora")
     return {"ok": True, "id": proposal_id, "status": "applied",
             "title": row["title"], "action": action, "execution": execution}
+
+
+@router.post("/api/ledger/proposal/{proposal_id}/reject")
+async def reject_proposal(proposal_id: int, body: dict | None = None,
+                          x_corp_token: str = Header(default="")) -> dict:
+    """Rechaza una propuesta de Agent-Architect sin ejecutar acciones."""
+    _require_token(x_corp_token)
+    payload = body or {}
+    decided_by = str(payload.get("decided_by") or "axiom")[:80]
+    with closing(_connect()) as conn:
+        row = conn.execute(
+            "SELECT * FROM improvement_proposals WHERE id=?", (proposal_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="propuesta no encontrada")
+        if row["status"] != "pending":
+            return {"ok": True, "already": row["status"], "id": proposal_id}
+        conn.execute(
+            "UPDATE improvement_proposals SET status='rejected', decided_by=?, decided_at=? WHERE id=?",
+            (decided_by, _now(), proposal_id),
+        )
+        conn.execute(
+            "INSERT INTO interventions (kind, service, action, before_state, after_state, ok, detail, requested_by, created_at) "
+            "VALUES ('proposal', 'Agent-Architect', ?, 'pending', 'rejected', 1, ?, ?, ?)",
+            (row["action"], row["title"][:500], decided_by, _now()),
+        )
+        conn.commit()
+    _record_report("Agent-Architect", f"Propuesta #{proposal_id} rechazada: {row['title']}",
+                   [{"level": "INFO", "text": f"Rechazada por {decided_by}"}],
+                   directive="Decisión de mejora")
+    return {"ok": True, "id": proposal_id, "status": "rejected", "title": row["title"]}
+
+
+def _read_json_safe(path: Path) -> dict | None:
+    try:
+        if not path.is_file():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+@router.get("/api/tools/oci/status")
+async def oci_provisioner_status(x_corp_token: str = Header(default="")) -> dict:
+    """Estado de solo lectura del aprovisionador OCI de Nodo 3."""
+    _require_token(x_corp_token)
+    base = Path(OCI_PROVISIONER_DIR)
+    captured_data = _read_json_safe(base / "captured.json")
+    status_data = _read_json_safe(base / "status.json")
+
+    if captured_data is None and status_data is None:
+        return {
+            "ok": True,
+            "active": False,
+            "captured": False,
+            "state": "standby",
+            "attempts": 0,
+            "last_ad": None,
+            "last_status": None,
+            "last_http_status": None,
+            "last_timestamp": None,
+            "next_retry_s": None,
+            "instance_ip": None,
+            "shape": "VM.Standard.A1.Flex",
+        }
+
+    is_captured = captured_data is not None or (
+        isinstance(status_data, dict) and status_data.get("state") == "captured"
+    )
+    attempts = int((status_data or {}).get("attempts_total") or 0)
+    last_ad = (
+        (captured_data or {}).get("availability_domain")
+        or (status_data or {}).get("last_ad")
+    )
+    last_http_status = (status_data or {}).get("last_http_status")
+    last_code = (status_data or {}).get("last_code")
+    last_msg = (status_data or {}).get("last_message")
+    if is_captured:
+        last_status = "CAPTURED"
+    else:
+        parts = [str(p).strip() for p in (last_http_status, last_code, last_msg) if p not in (None, "")]
+        last_status = " ".join(parts)[:180] if parts else None
+
+    last_timestamp = (
+        (captured_data or {}).get("captured_at")
+        or (status_data or {}).get("updated_at")
+    )
+    next_retry_s = None if is_captured else (status_data or {}).get("current_interval_seconds")
+    instance_ip = None
+    if captured_data:
+        instance_ip = captured_data.get("public_ip") or captured_data.get("private_ip")
+
+    active = is_captured
+    state = "captured" if is_captured else "standby"
+    if not is_captured and status_data:
+        raw_state = str(status_data.get("state") or "").lower()
+        recent = False
+        if last_timestamp:
+            try:
+                ts = datetime.fromisoformat(str(last_timestamp).replace("Z", "+00:00"))
+                age_s = (datetime.now(timezone.utc) - ts).total_seconds()
+                recent = age_s <= 600
+            except Exception:
+                recent = False
+        if raw_state == "running" and recent:
+            active = True
+            state = "running"
+        elif attempts > 0:
+            active = False
+            state = "stale"
+
+    return {
+        "ok": True,
+        "active": active,
+        "captured": is_captured,
+        "state": state,
+        "attempts": attempts,
+        "attempts_by_ad": (status_data or {}).get("attempts_by_ad") or {},
+        "rate_limit_hits": int((status_data or {}).get("rate_limit_hits") or 0),
+        "last_ad": last_ad,
+        "last_status": last_status,
+        "last_http_status": last_http_status,
+        "last_timestamp": last_timestamp,
+        "next_retry_s": next_retry_s,
+        "instance_ip": instance_ip,
+        "shape": (captured_data or {}).get("shape") or "VM.Standard.A1.Flex",
+    }

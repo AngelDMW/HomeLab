@@ -16,6 +16,7 @@ services:
       - GITOPS_SSH_KEY=/app/ssh/id_ed25519
       - GITOPS_SSH_KNOWN_HOSTS=/app/ssh/known_hosts
       - GITOPS_AGENT_PATH=/home/mrdavid/HomeLab/scripts/gitops_agent.py
+      - OCI_PROVISIONER_DIR=/oci-provisioner
     ports:
       - "8006:8006"
     volumes:
@@ -24,6 +25,7 @@ services:
       - ./workflows:/workflows-src:ro
       - ./ssh:/app/ssh:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /home/mrdavid/.oci/provisioner:/oci-provisioner:ro
     networks:
       - corp_net
     mem_limit: 256m

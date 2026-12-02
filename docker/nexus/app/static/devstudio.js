@@ -1058,12 +1058,7 @@
 
         <div class="field">
           <span>Verify Scope</span>
-          <div class="dev-scope-pills" id="dev-nt-scopes" role="radiogroup" aria-label="Verify scope">
-            <button class="dev-scope-pill active" data-scope="api" type="button">api</button>
-            <button class="dev-scope-pill" data-scope="web" type="button">web</button>
-            <button class="dev-scope-pill" data-scope="mobile" type="button">mobile</button>
-            <button class="dev-scope-pill" data-scope="all" type="button">all</button>
-          </div>
+          <div class="dev-scope-pills" id="dev-nt-scopes" role="radiogroup" aria-label="Verify scope"></div>
         </div>
 
         <label class="field">
@@ -1085,7 +1080,32 @@
       window.nexusOpenModal('Nuevo Ticket · Dev Studio', html);
     }
 
-    let selectedScope = 'api';
+    const PROJECT_SCOPES = {
+      'el-patio': ['api', 'web', 'mobile', 'all'],
+      'dressme': ['api', 'mobile', 'all'],
+      'homelab': ['nexus', 'dev-factory', 'sentinel', 'compose', 'all'],
+    };
+    const DEFAULT_SCOPES = ['api', 'web', 'mobile', 'all'];
+
+    let selectedScope = '';
+    function renderScopePills(projectSlug) {
+      const container = $('#dev-nt-scopes');
+      if (!container) return;
+      const scopes = PROJECT_SCOPES[projectSlug] || DEFAULT_SCOPES;
+      if (!scopes.includes(selectedScope)) {
+        selectedScope = scopes[0];
+      }
+      container.innerHTML = scopes
+        .map((s) => `<button class="dev-scope-pill ${s === selectedScope ? 'active' : ''}" data-scope="${esc(s)}" type="button">${esc(s)}</button>`)
+        .join('');
+    }
+
+    renderScopePills($('#dev-nt-project')?.value || defaultProj);
+
+    $('#dev-nt-project')?.addEventListener('change', (e) => {
+      renderScopePills(e.target.value);
+    });
+
     $('#dev-nt-scopes')?.addEventListener('click', (e) => {
       const pill = e.target.closest('[data-scope]');
       if (!pill) return;

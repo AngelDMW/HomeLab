@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -72,6 +73,87 @@ def _migrate_level_b(conn: sqlite3.Connection) -> None:
     )
 
 
+
+
+def _migrate_verify_scope_check(conn: sqlite3.Connection) -> None:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='tickets'"
+    ).fetchone()
+    if not row or not row["sql"]:
+        return
+    ddl = row["sql"]
+    if "'nexus'" in ddl and "'dev-factory'" in ddl and "'sentinel'" in ddl and "'compose'" in ddl:
+        return
+
+    # Backup existing SQLite file before table rebuild
+    if DB_PATH.exists():
+        backup_dir = DATA_DIR / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        backup_file = backup_dir / f"dev_ledger_pre_verify_scope_{ts}.sqlite3"
+        shutil.copy2(DB_PATH, backup_file)
+
+    conn.commit()
+    conn.execute("PRAGMA foreign_keys=OFF;")
+    try:
+        conn.executescript(
+            """
+            BEGIN IMMEDIATE;
+
+            CREATE TABLE tickets_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project_slug TEXT NOT NULL REFERENCES projects(slug),
+                title TEXT NOT NULL,
+                spec_md TEXT NOT NULL,
+                verify_scope TEXT NOT NULL DEFAULT 'api'
+                    CHECK (verify_scope IN ('api', 'web', 'mobile', 'nexus', 'dev-factory', 'sentinel', 'compose', 'all')),
+                model TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'backlog'
+                    CHECK (status IN ('backlog', 'queued', 'running', 'review', 'pr_ready', 'merged', 'failed', 'cancelled')),
+                source TEXT NOT NULL DEFAULT 'manual'
+                    CHECK (source IN ('manual', 'roadmap')),
+                roadmap_hash TEXT,
+                branch_name TEXT,
+                github_issue_number INTEGER,
+                github_run_id INTEGER,
+                pr_number INTEGER,
+                pr_url TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_retries INTEGER NOT NULL DEFAULT 3,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            INSERT INTO tickets_new (
+                id, project_slug, title, spec_md, verify_scope, model, status,
+                source, roadmap_hash, branch_name, github_issue_number,
+                github_run_id, pr_number, pr_url, attempts, max_retries,
+                last_error, created_at, updated_at
+            )
+            SELECT
+                id, project_slug, title, spec_md, verify_scope, model, status,
+                source, roadmap_hash, branch_name, github_issue_number,
+                github_run_id, pr_number, pr_url, attempts, max_retries,
+                last_error, created_at, updated_at
+            FROM tickets;
+
+            DROP TABLE tickets;
+            ALTER TABLE tickets_new RENAME TO tickets;
+
+            CREATE INDEX IF NOT EXISTS idx_tickets_status ON tickets(status);
+            CREATE INDEX IF NOT EXISTS idx_tickets_project ON tickets(project_slug);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_project_roadmap_hash
+            ON tickets(project_slug, roadmap_hash)
+            WHERE roadmap_hash IS NOT NULL;
+
+            COMMIT;
+            """
+        )
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON;")
+
+
 def init_db() -> None:
     now = utc_now_iso()
     with db_session() as conn:
@@ -98,7 +180,7 @@ def init_db() -> None:
                 title TEXT NOT NULL,
                 spec_md TEXT NOT NULL,
                 verify_scope TEXT NOT NULL DEFAULT 'api'
-                    CHECK (verify_scope IN ('api', 'web', 'mobile', 'all')),
+                    CHECK (verify_scope IN ('api', 'web', 'mobile', 'nexus', 'dev-factory', 'sentinel', 'compose', 'all')),
                 model TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'backlog'
                     CHECK (status IN ('backlog', 'queued', 'running', 'review', 'pr_ready', 'merged', 'failed', 'cancelled')),
@@ -147,6 +229,7 @@ def init_db() -> None:
 
         # Idempotent schema migrations for existing SQLite databases
         _migrate_level_b(conn)
+        _migrate_verify_scope_check(conn)
 
         # Idempotent seed of factory_settings
         conn.execute(

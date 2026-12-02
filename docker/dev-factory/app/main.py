@@ -98,7 +98,7 @@ class TicketCreate(BaseModel):
     project_slug: str
     title: str = Field(..., min_length=3, max_length=200)
     spec_md: str = Field(..., min_length=10)
-    verify_scope: Literal["api", "web", "mobile", "all"] = "api"
+    verify_scope: Literal["api", "web", "mobile", "nexus", "dev-factory", "sentinel", "compose", "all"] = "api"
     model: str | None = None
     max_retries: int = Field(default=3, ge=1, le=5)
 

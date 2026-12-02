@@ -15,7 +15,7 @@ from .notifier import notify_roadmap_imported
 logger = logging.getLogger("dev-factory.roadmap")
 
 _TASK_RE = re.compile(r"^(\s*)[-*]\s+\[\s\]\s+(.+?)\s*$")
-_SCOPE_RE = re.compile(r"^\[(api|web|mobile|all)\]\s*(.+)$", re.IGNORECASE)
+_SCOPE_RE = re.compile(r"^\[(api|web|mobile|nexus|dev-factory|sentinel|compose|all)\]\s*(.+)$", re.IGNORECASE)
 _ANY_LIST_RE = re.compile(r"^(\s*)[-*]\s+\[[xX\s]\]\s+")
 
 

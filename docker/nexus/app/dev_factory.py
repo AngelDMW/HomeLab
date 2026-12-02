@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from .auth import require_auth
 
 REST_TIMEOUT = httpx.Timeout(5.0, connect=3.0)
+ROADMAP_TIMEOUT = httpx.Timeout(15.0, connect=3.0)
 OVERVIEW_TIMEOUT = httpx.Timeout(2.0, connect=1.5)
 SSE_TIMEOUT = httpx.Timeout(connect=5.0, read=None, write=10.0, pool=5.0)
 OVERVIEW_TTL = 6.0
@@ -130,6 +131,7 @@ async def _proxy_rest(
     request: Request,
     *,
     invalidate_on_success: bool = False,
+    timeout: httpx.Timeout | None = None,
 ) -> Response:
     url = f"{_dev_factory_url()}{upstream_path}"
     headers = _corp_headers()
@@ -145,7 +147,7 @@ async def _proxy_rest(
 
     try:
         async with httpx.AsyncClient(
-            timeout=REST_TIMEOUT,
+            timeout=timeout or REST_TIMEOUT,
             verify=False,
             follow_redirects=True,
         ) as client:
@@ -215,6 +217,27 @@ async def dev_list_projects(request: Request) -> Response:
 @router.post("/projects")
 async def dev_create_project(request: Request) -> Response:
     return await _proxy_rest("POST", "/api/projects", request, invalidate_on_success=True)
+
+
+@router.patch("/projects/{slug}")
+async def dev_update_project(slug: str, request: Request) -> Response:
+    return await _proxy_rest(
+        "PATCH",
+        f"/api/projects/{slug}",
+        request,
+        invalidate_on_success=True,
+    )
+
+
+@router.post("/projects/{slug}/sync-roadmap")
+async def dev_sync_roadmap(slug: str, request: Request) -> Response:
+    return await _proxy_rest(
+        "POST",
+        f"/api/projects/{slug}/sync-roadmap",
+        request,
+        invalidate_on_success=True,
+        timeout=ROADMAP_TIMEOUT,
+    )
 
 
 @router.get("/tickets")

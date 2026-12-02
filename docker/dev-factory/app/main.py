@@ -21,6 +21,7 @@ from .config import (
 )
 from .db import (
     db_session,
+    get_local_month_minutes,
     get_project,
     get_settings,
     get_ticket,
@@ -29,7 +30,15 @@ from .db import (
     utc_now_iso,
 )
 from .github_client import GitHubAPIError, GitHubClient
-from .sync import TERMINAL_TICKET_STATUSES, BackgroundPoller, sync_ticket_state
+from .roadmap import sync_project_roadmap
+from .sync import (
+    TERMINAL_TICKET_STATUSES,
+    BackgroundPoller,
+    DispatchError,
+    dispatch_ticket_internal,
+    format_issue_body,
+    sync_ticket_state,
+)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -52,7 +61,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="HomeLab Dev Factory API",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -74,6 +83,15 @@ class ProjectCreate(BaseModel):
     workflow_file: str = "ai-dev-worker.yml"
     default_model: str | None = None
     active: bool = True
+    autopilot_mode: Literal["manual", "supervised", "autonomous"] = "supervised"
+    roadmap_path: str = Field(default="ROADMAP.md", min_length=1, max_length=255)
+
+
+class ProjectUpdate(BaseModel):
+    enabled: bool | None = None
+    active: bool | None = None
+    autopilot_mode: Literal["manual", "supervised", "autonomous"] | None = None
+    roadmap_path: str | None = Field(default=None, min_length=1, max_length=255)
 
 
 class TicketCreate(BaseModel):
@@ -96,22 +114,8 @@ class KillSwitchRequest(BaseModel):
 # ---------- Helpers ----------
 
 
-def _format_issue_body(ticket: dict[str, Any], branch_name: str) -> str:
-    return (
-        f"## HomeLab Dev Factory Ticket `T-#{ticket['id']}`\n\n"
-        f"- **Project:** `{ticket['project_slug']}`\n"
-        f"- **Branch:** `{branch_name}`\n"
-        f"- **Verify Scope:** `{ticket['verify_scope']}`\n"
-        f"- **Model:** `{ticket['model']}`\n\n"
-        f"---\n\n"
-        f"### Specification\n\n"
-        f"{ticket['spec_md']}\n"
-    )
-
-
 def _read_ram_stats() -> dict[str, Any]:
     stats: dict[str, Any] = {}
-    # Container cgroup v2 or v1 memory usage
     for path in (
         Path("/sys/fs/cgroup/memory.current"),
         Path("/sys/fs/cgroup/memory/memory.usage_in_bytes"),
@@ -124,7 +128,6 @@ def _read_ram_stats() -> dict[str, Any]:
             except Exception:
                 pass
 
-    # Host /proc/meminfo
     meminfo = Path("/proc/meminfo")
     if meminfo.exists():
         try:
@@ -155,6 +158,7 @@ async def health() -> dict[str, Any]:
     return {
         "ok": True,
         "service": "dev-factory-api",
+        "version": "1.1.0",
         "ledger": "dev_ledger.sqlite3",
     }
 
@@ -181,8 +185,9 @@ async def create_project(payload: ProjectCreate) -> dict[str, Any]:
         conn.execute(
             """
             INSERT INTO projects (
-                slug, repo_full_name, default_branch, workflow_file, default_model, active, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                slug, repo_full_name, default_branch, workflow_file, default_model,
+                active, autopilot_mode, roadmap_path, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 payload.slug,
@@ -191,11 +196,57 @@ async def create_project(payload: ProjectCreate) -> dict[str, Any]:
                 payload.workflow_file,
                 model,
                 1 if payload.active else 0,
+                payload.autopilot_mode,
+                payload.roadmap_path.strip(),
                 now,
             ),
         )
         project = get_project(conn, payload.slug)
     return {"project": project}
+
+
+@app.patch("/api/projects/{slug}", dependencies=[Depends(require_corp_token)])
+async def update_project(slug: str, payload: ProjectUpdate) -> dict[str, Any]:
+    with db_session() as conn:
+        project = get_project(conn, slug)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project '{slug}' not found")
+
+        updates: list[str] = []
+        params: list[Any] = []
+
+        active_flag = payload.enabled if payload.enabled is not None else payload.active
+        if active_flag is not None:
+            updates.append("active = ?")
+            params.append(1 if active_flag else 0)
+
+        if payload.autopilot_mode is not None:
+            updates.append("autopilot_mode = ?")
+            params.append(payload.autopilot_mode)
+
+        if payload.roadmap_path is not None:
+            clean_path = payload.roadmap_path.strip()
+            if not clean_path:
+                raise HTTPException(status_code=422, detail="roadmap_path cannot be empty")
+            updates.append("roadmap_path = ?")
+            params.append(clean_path)
+
+        if updates:
+            params.append(slug)
+            conn.execute(f"UPDATE projects SET {', '.join(updates)} WHERE slug = ?", params)
+
+        updated = get_project(conn, slug)
+    return {"project": updated}
+
+
+@app.post("/api/projects/{slug}/sync-roadmap", dependencies=[Depends(require_corp_token)])
+async def trigger_sync_roadmap(slug: str) -> dict[str, Any]:
+    try:
+        return await sync_project_roadmap(slug)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
 
 
 # ---------- Tickets ----------
@@ -234,8 +285,8 @@ async def create_ticket(payload: TicketCreate) -> dict[str, Any]:
             """
             INSERT INTO tickets (
                 project_slug, title, spec_md, verify_scope, model, status,
-                attempts, max_retries, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'backlog', 0, ?, ?, ?)
+                source, attempts, max_retries, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, 'backlog', 'manual', 0, ?, ?, ?)
             """,
             (
                 payload.project_slug,
@@ -265,103 +316,10 @@ async def read_ticket(ticket_id: int) -> dict[str, Any]:
 
 @app.post("/api/tickets/{ticket_id}/dispatch", dependencies=[Depends(require_corp_token)])
 async def dispatch_ticket(ticket_id: int) -> dict[str, Any]:
-    with db_session() as conn:
-        settings = get_settings(conn)
-        if settings["kill_switch"]:
-            raise HTTPException(status_code=423, detail="Kill switch is active; dispatch blocked")
-        ticket = get_ticket(conn, ticket_id)
-        if not ticket:
-            raise HTTPException(status_code=404, detail="Ticket not found")
-        if ticket["status"] in ("queued", "running"):
-            raise HTTPException(status_code=409, detail=f"Ticket is already {ticket['status']}")
-        if ticket["status"] == "merged":
-            raise HTTPException(status_code=409, detail="Ticket is already merged")
-
-        active_count = conn.execute(
-            "SELECT COUNT(*) AS c FROM tickets WHERE status IN ('queued', 'running')"
-        ).fetchone()["c"]
-        if active_count >= settings["max_concurrent_runs"]:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Max concurrent runs reached ({active_count}/{settings['max_concurrent_runs']})",
-            )
-
-        project = get_project(conn, ticket["project_slug"])
-        if not project:
-            raise HTTPException(status_code=404, detail="Project not found")
-        prev_run_ids = {
-            r["github_run_id"]
-            for r in conn.execute("SELECT github_run_id FROM runs WHERE github_run_id IS NOT NULL").fetchall()
-        }
-
-    gh = GitHubClient()
-    branch_name = f"agent/t-{ticket_id}"
-    issue_title = f"[Agent T-#{ticket_id}] {ticket['title']}"
-    issue_body = _format_issue_body(ticket, branch_name)
-    issue_number = ticket.get("github_issue_number")
-
     try:
-        if issue_number:
-            await gh.update_issue(project["repo_full_name"], issue_number, issue_title, issue_body)
-        else:
-            issue = await gh.create_issue(project["repo_full_name"], issue_title, issue_body)
-            issue_number = issue["number"]
-
-        dispatch_ts = datetime.now(timezone.utc)
-        await gh.dispatch_workflow(
-            repo_full_name=project["repo_full_name"],
-            workflow_file=project["workflow_file"],
-            ref=project["default_branch"],
-            inputs={
-                "ticket_id": str(ticket_id),
-                "issue_number": str(issue_number),
-                "branch_name": branch_name,
-                "verify_scope": ticket["verify_scope"],
-                "model": ticket["model"],
-                "mode": "implement",
-            },
-        )
-        run = await gh.find_dispatched_run(
-            repo_full_name=project["repo_full_name"],
-            workflow_file=project["workflow_file"],
-            branch_name=branch_name,
-            dispatched_after=dispatch_ts,
-            exclude_run_ids=prev_run_ids,
-        )
-    except GitHubAPIError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    run_id = run["id"] if run else None
-    run_status = (run.get("status") if run else "queued") or "queued"
-    now = utc_now_iso()
-
-    with db_session() as conn:
-        conn.execute(
-            """
-            UPDATE tickets
-            SET status = 'queued',
-                branch_name = ?,
-                github_issue_number = ?,
-                github_run_id = ?,
-                attempts = attempts + 1,
-                last_error = NULL,
-                updated_at = ?
-            WHERE id = ?
-            """,
-            (branch_name, issue_number, run_id, now, ticket_id),
-        )
-        conn.execute(
-            """
-            INSERT INTO runs (ticket_id, github_run_id, status, started_at, summary)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (ticket_id, run_id, run_status, now, f"Dispatched implement mode on {branch_name}"),
-        )
-        updated = get_ticket(conn, ticket_id)
-        runs = get_ticket_runs(conn, ticket_id)
-
-    updated["runs"] = runs
-    return updated
+        return await dispatch_ticket_internal(ticket_id, reason="manual")
+    except DispatchError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 @app.post("/api/tickets/{ticket_id}/feedback", dependencies=[Depends(require_corp_token)])
@@ -406,7 +364,7 @@ async def send_feedback(ticket_id: int, payload: FeedbackRequest) -> dict[str, A
             issue = await gh.create_issue(
                 project["repo_full_name"],
                 f"[Agent T-#{ticket_id}] {ticket['title']}",
-                _format_issue_body(ticket, branch_name),
+                format_issue_body(ticket, branch_name),
             )
             issue_number = issue["number"]
 
@@ -646,16 +604,7 @@ async def get_stats() -> dict[str, Any]:
         ).fetchall()
         by_status = {r["status"]: r["c"] for r in counts_rows}
         active_runs = by_status.get("queued", 0) + by_status.get("running", 0)
-
-        sec_row = conn.execute(
-            """
-            SELECT COALESCE(SUM(duration_sec), 0.0) AS total_sec
-            FROM runs
-            WHERE started_at LIKE ?
-            """,
-            (f"{month_prefix}%",),
-        ).fetchone()
-        local_minutes = round((sec_row["total_sec"] or 0.0) / 60.0, 2)
+        local_minutes = get_local_month_minutes(conn, month_prefix)
 
         first_project = conn.execute("SELECT repo_full_name FROM projects ORDER BY id ASC LIMIT 1").fetchone()
         owner = first_project["repo_full_name"].split("/", 1)[0] if first_project else None

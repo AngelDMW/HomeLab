@@ -155,6 +155,7 @@ Cuarta vista dedicada al flujo autónomo de desarrollo sobre **HomeLab Dev Facto
   - En `queued` / `running`: **`Cancelar Run`** (2 pasos) + **Consola de Pasos SSE en Vivo** (`EventSource('/api/nexus/dev/tickets/{id}/stream')`) con cierre automático al cambiar de vista/ticket, al pasar la pestaña a segundo plano o al alcanzar un estado terminal (`pr_ready`, `failed`, `done`).
   - En `pr_ready`: caja **`Pedir Cambios (Feedback)`** (re-ejecuta el worker sobre la misma rama) y botón **`Merge Squash a main`** con confirmación en 2 pasos.
 - **Paleta `Cmd+K` y móvil `375px`:** comandos rápidos `dev studio`, `nuevo ticket`, `kill switch` y salto directo a tickets recientes (`T-#id`). Barra flotante móvil compactada a 5 accesos (`Centro`, `Oficina`, `Dev`, `Ops`, `Buscar`) sin desbordamiento horizontal.
+- **Nivel B (Autopilot + `ROADMAP.md`):** al seleccionar un proyecto aparece la barra de controles con el selector compacto **`Manual` | `Supervisado` | `Autónomo`** (`PATCH /api/nexus/dev/projects/{slug}`) y el botón **`Sincronizar Roadmap`** (`POST /api/nexus/dev/projects/{slug}/sync-roadmap`). Service Worker actualizado a `nexus-shell-v6`.
 
 
 ---

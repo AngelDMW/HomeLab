@@ -1,4 +1,4 @@
-const CACHE = 'nexus-shell-v5';
+const CACHE = 'nexus-shell-v6';
 const SHELL = [
   '/',
   '/static/styles.css',

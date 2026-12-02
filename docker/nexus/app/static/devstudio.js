@@ -51,6 +51,10 @@
     cancelArmedId: null,
     cancelArmTimer: null,
 
+    // Level B Autopilot & Roadmap UI state
+    updatingMode: false,
+    syncingRoadmap: false,
+
     // Visibility-aware polling while Dev Studio tab is active
     pollTimer: null,
   };
@@ -395,6 +399,111 @@
     }
   }
 
+  /* ---------------- Level B: Autopilot & Roadmap Controls ---------------- */
+  const MODE_LABELS = {
+    manual: 'Manual',
+    supervised: 'Supervisado',
+    autonomous: 'Autónomo',
+  };
+
+  function renderProjectControls() {
+    const bar = $('#dev-project-controls');
+    if (!bar) return;
+    if (ds.selectedProject === 'all') {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+    const proj = findProject(ds.selectedProject);
+    if (!proj) {
+      bar.classList.add('hidden');
+      bar.innerHTML = '';
+      return;
+    }
+
+    const mode = proj.autopilot_mode || 'supervised';
+    const roadmapPath = proj.roadmap_path || 'ROADMAP.md';
+    const lastSync = proj.last_roadmap_sync ? fmtRelative(proj.last_roadmap_sync) : 'nunca';
+    const modeBtns = ['manual', 'supervised', 'autonomous'].map((m) => {
+      const isAct = mode === m;
+      return `<button class="dev-mode-btn mode-${m} ${isAct ? 'active' : ''}" type="button" data-dev-mode="${m}" aria-pressed="${isAct ? 'true' : 'false'}" ${ds.updatingMode ? 'disabled' : ''}>${MODE_LABELS[m]}</button>`;
+    }).join('');
+
+    bar.classList.remove('hidden');
+    bar.innerHTML = `
+      <div class="dev-proj-ctrl-left">
+        <span class="dev-ctrl-label">Autopilot · <strong class="mono">${esc(proj.slug)}</strong></span>
+        <div class="dev-mode-seg" role="group" aria-label="Modo Autopilot">
+          ${modeBtns}
+        </div>
+      </div>
+      <div class="dev-proj-ctrl-right">
+        <span class="dev-roadmap-meta" title="Ruta configurada: ${esc(roadmapPath)}">
+          <span class="mono">${esc(roadmapPath)}</span> · sync ${esc(lastSync)}
+        </span>
+        <button id="dev-sync-roadmap-btn" class="btn btn-subtle btn-xs dev-sync-btn" type="button" ${ds.syncingRoadmap ? 'disabled' : ''}>
+          ${ds.syncingRoadmap ? 'Sincronizando…' : 'Sincronizar Roadmap'}
+        </button>
+      </div>
+    `;
+  }
+
+  async function handleProjectModeChange(mode) {
+    if (ds.updatingMode || ds.selectedProject === 'all') return;
+    const proj = findProject(ds.selectedProject);
+    if (!proj || proj.autopilot_mode === mode) return;
+
+    ds.updatingMode = true;
+    renderProjectControls();
+    try {
+      const res = await apiDev(`/api/nexus/dev/projects/${encodeURIComponent(proj.slug)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ autopilot_mode: mode }),
+      });
+      const updated = res.project || res;
+      const idx = ds.projects.findIndex((p) => p.slug === proj.slug);
+      if (idx >= 0 && updated) {
+        ds.projects[idx] = { ...ds.projects[idx], ...updated };
+      }
+      toast(`${proj.slug}: modo ${MODE_LABELS[mode] || mode}`, 2800, mode === 'autonomous' ? 'ok' : '');
+    } catch (err) {
+      toast(`Error cambiando modo: ${err.message}`, 3600, 'err');
+    } finally {
+      ds.updatingMode = false;
+      renderHeader();
+    }
+  }
+
+  async function handleSyncRoadmap() {
+    if (ds.syncingRoadmap || ds.selectedProject === 'all') return;
+    const proj = findProject(ds.selectedProject);
+    if (!proj) return;
+
+    ds.syncingRoadmap = true;
+    renderProjectControls();
+    try {
+      const res = await apiDev(`/api/nexus/dev/projects/${encodeURIComponent(proj.slug)}/sync-roadmap`, {
+        method: 'POST',
+      });
+      if (res.last_roadmap_sync) {
+        proj.last_roadmap_sync = res.last_roadmap_sync;
+      }
+      if (res.found === false) {
+        toast(res.detail || `${proj.roadmap_path || 'ROADMAP.md'} no encontrado en main`, 3800, 'warn');
+      } else if (res.imported > 0) {
+        toast(`${res.imported} tarea(s) importada(s) desde ${res.roadmap_path || 'ROADMAP.md'}`, 3800, 'ok');
+      } else {
+        toast(`Roadmap al día (${res.parsed || 0} tareas, 0 nuevas)`, 3000, 'ok');
+      }
+      await refreshAll({ silent: true, keepDetail: true });
+    } catch (err) {
+      toast(`Error sincronizando Roadmap: ${err.message}`, 3800, 'err');
+    } finally {
+      ds.syncingRoadmap = false;
+      renderProjectControls();
+    }
+  }
+
   /* ---------------- Render Header ---------------- */
   function renderHeader() {
     const stats = ds.stats || {};
@@ -438,6 +547,8 @@
       }).join('');
       projBar.innerHTML = allBtn + projBtns;
     }
+
+    renderProjectControls();
 
     const mins = stats.actions_minutes || {};
     const used = typeof mins.used === 'number' ? mins.used : null;
@@ -1088,6 +1199,18 @@
     ds.selectedProject = btn.dataset.devProj;
     renderHeader();
     renderTicketList();
+  });
+
+  $('#dev-project-controls')?.addEventListener('click', (e) => {
+    const modeBtn = e.target.closest('[data-dev-mode]');
+    if (modeBtn) {
+      handleProjectModeChange(modeBtn.dataset.devMode);
+      return;
+    }
+    const syncBtn = e.target.closest('#dev-sync-roadmap-btn');
+    if (syncBtn) {
+      handleSyncRoadmap();
+    }
   });
 
   $('#dev-filter-pills')?.addEventListener('click', (e) => {

@@ -37,6 +37,41 @@ def db_session() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def _column_names(conn: sqlite3.Connection, table: str) -> set[str]:
+    rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {r["name"] for r in rows}
+
+
+def _migrate_level_b(conn: sqlite3.Connection) -> None:
+    proj_cols = _column_names(conn, "projects")
+    if "autopilot_mode" not in proj_cols:
+        conn.execute(
+            "ALTER TABLE projects ADD COLUMN autopilot_mode TEXT NOT NULL DEFAULT 'supervised'"
+        )
+    if "roadmap_path" not in proj_cols:
+        conn.execute(
+            "ALTER TABLE projects ADD COLUMN roadmap_path TEXT NOT NULL DEFAULT 'ROADMAP.md'"
+        )
+    if "last_roadmap_sync" not in proj_cols:
+        conn.execute("ALTER TABLE projects ADD COLUMN last_roadmap_sync TEXT")
+
+    ticket_cols = _column_names(conn, "tickets")
+    if "source" not in ticket_cols:
+        conn.execute(
+            "ALTER TABLE tickets ADD COLUMN source TEXT NOT NULL DEFAULT 'manual'"
+        )
+    if "roadmap_hash" not in ticket_cols:
+        conn.execute("ALTER TABLE tickets ADD COLUMN roadmap_hash TEXT")
+
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_tickets_project_roadmap_hash
+        ON tickets(project_slug, roadmap_hash)
+        WHERE roadmap_hash IS NOT NULL
+        """
+    )
+
+
 def init_db() -> None:
     now = utc_now_iso()
     with db_session() as conn:
@@ -50,6 +85,10 @@ def init_db() -> None:
                 workflow_file TEXT NOT NULL DEFAULT 'ai-dev-worker.yml',
                 default_model TEXT NOT NULL,
                 active INTEGER NOT NULL DEFAULT 1,
+                autopilot_mode TEXT NOT NULL DEFAULT 'supervised'
+                    CHECK (autopilot_mode IN ('manual', 'supervised', 'autonomous')),
+                roadmap_path TEXT NOT NULL DEFAULT 'ROADMAP.md',
+                last_roadmap_sync TEXT,
                 created_at TEXT NOT NULL
             );
 
@@ -63,6 +102,9 @@ def init_db() -> None:
                 model TEXT NOT NULL,
                 status TEXT NOT NULL DEFAULT 'backlog'
                     CHECK (status IN ('backlog', 'queued', 'running', 'review', 'pr_ready', 'merged', 'failed', 'cancelled')),
+                source TEXT NOT NULL DEFAULT 'manual'
+                    CHECK (source IN ('manual', 'roadmap')),
+                roadmap_hash TEXT,
                 branch_name TEXT,
                 github_issue_number INTEGER,
                 github_run_id INTEGER,
@@ -102,6 +144,9 @@ def init_db() -> None:
             CREATE INDEX IF NOT EXISTS idx_runs_github_run_id ON runs(github_run_id);
             """
         )
+
+        # Idempotent schema migrations for existing SQLite databases
+        _migrate_level_b(conn)
 
         # Idempotent seed of factory_settings
         conn.execute(
@@ -168,3 +213,16 @@ def get_ticket_runs(conn: sqlite3.Connection, ticket_id: int) -> list[dict[str, 
         (ticket_id,),
     ).fetchall()
     return [row_to_dict(r) for r in rows if r is not None]
+
+
+def get_local_month_minutes(conn: sqlite3.Connection, month_prefix: str | None = None) -> float:
+    prefix = month_prefix or datetime.now(timezone.utc).strftime("%Y-%m")
+    row = conn.execute(
+        """
+        SELECT COALESCE(SUM(duration_sec), 0.0) AS total_sec
+        FROM runs
+        WHERE started_at LIKE ?
+        """,
+        (f"{prefix}%",),
+    ).fetchone()
+    return round((row["total_sec"] or 0.0) / 60.0, 2)

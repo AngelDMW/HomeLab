@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -29,7 +31,7 @@ class GitHubClient:
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
-            "User-Agent": "HomeLab-Dev-Factory/1.0",
+            "User-Agent": "HomeLab-Dev-Factory/1.1",
         }
 
     async def _request(
@@ -59,6 +61,34 @@ class GitHubClient:
         if resp.status_code == 204 or not resp.content:
             return None
         return resp.json()
+
+    async def get_file_content(
+        self,
+        repo_full_name: str,
+        file_path: str,
+        ref: str = "main",
+    ) -> str | None:
+        clean_path = quote(file_path.lstrip("/"), safe="/")
+        try:
+            data = await self._request(
+                "GET",
+                f"/repos/{repo_full_name}/contents/{clean_path}",
+                params={"ref": ref},
+            )
+        except GitHubAPIError as exc:
+            if exc.status_code == 404:
+                return None
+            raise
+
+        if not isinstance(data, dict) or data.get("type") != "file":
+            return None
+        raw_content = data.get("content")
+        if not raw_content:
+            return ""
+        encoding = data.get("encoding", "base64")
+        if encoding == "base64":
+            return base64.b64decode(raw_content).decode("utf-8", errors="replace")
+        return str(raw_content)
 
     async def create_issue(self, repo_full_name: str, title: str, body: str) -> dict[str, Any]:
         return await self._request(
@@ -108,7 +138,6 @@ class GitHubClient:
         excluded = exclude_run_ids or set()
         for _ in range(retries):
             await asyncio.sleep(delay_sec)
-            # First try querying runs filtered by branch_name (in case ref == branch_name)
             candidates: list[dict[str, Any]] = []
             try:
                 data_branch = await self._request(
@@ -120,7 +149,6 @@ class GitHubClient:
             except GitHubAPIError:
                 pass
 
-            # Also query by workflow_file (since workflow_dispatch ref is usually default_branch 'main')
             try:
                 data_wf = await self._request(
                     "GET",
@@ -131,7 +159,6 @@ class GitHubClient:
             except GitHubAPIError:
                 pass
 
-            # Deduplicate and sort newest first
             seen: dict[int, dict[str, Any]] = {}
             for run in candidates:
                 rid = run.get("id")
@@ -143,7 +170,6 @@ class GitHubClient:
                 if not created_str:
                     continue
                 created_dt = datetime.fromisoformat(created_str.replace("Z", "+00:00"))
-                # Allow 15s clock skew
                 if (created_dt - dispatched_after).total_seconds() >= -15:
                     return run
         return None

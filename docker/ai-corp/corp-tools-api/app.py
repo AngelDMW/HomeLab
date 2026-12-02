@@ -578,4 +578,7 @@ from autonomy import router as autonomy_router  # noqa: E402
 from gitops import router as gitops_router  # noqa: E402
 
 app.include_router(autonomy_router)
+from node_gateway import router as node_gateway_router  # noqa: E402
+
 app.include_router(gitops_router)
+app.include_router(node_gateway_router)

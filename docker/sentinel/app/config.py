@@ -21,6 +21,7 @@ class Settings:
     # Token compartido únicamente con corp-tools-api (Nodo 2) para las acciones
     # operativas seguras de HomeLab Corp. Nunca se versiona ni se expone en la UI.
     corp_token: str = _get('CORP_ACTION_TOKEN', '')
+    corp_internal_token: str = _get('CORP_INTERNAL_TOKEN', '')
     threadfin_logs_dir: str = _get('THREADFIN_LOGS_DIR', '/threadfin_logs')
     threadfin_base: str = _get('THREADFIN_BASE', '/homelab/docker/threadfin')
     hostfs: str = _get('HOSTFS', '/hostfs')

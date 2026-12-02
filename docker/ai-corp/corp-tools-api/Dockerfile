@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir \
 COPY app.py /app/app.py
 COPY autonomy.py /app/autonomy.py
 COPY gitops.py /app/gitops.py
+COPY node_gateway.py /app/node_gateway.py
 
 RUN useradd --create-home --uid 1000 corp \
  && mkdir -p /app/data \

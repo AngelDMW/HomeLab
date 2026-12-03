@@ -431,6 +431,24 @@ def probe_nfs_node2_storage():
 
 
 
+def probe_node3_portainer():
+    ip = getattr(settings, 'node3_host', '100.90.122.124')
+    url = getattr(settings, 'node3_portainer_url', f'https://{ip}:9001').rstrip('/')
+    r = _http_get(url, max_text=500)
+    ok = r.get('status_code') is not None
+    return {
+        'name': 'Nodo 3 Portainer Agent',
+        'host': ip,
+        'port': 9001,
+        'endpoint': '/ (TCP/TLS)',
+        'ok': ok,
+        'status_code': r.get('status_code'),
+        'latency_ms': r.get('latency_ms'),
+        'status': 'ok' if ok else 'down',
+        'error': r.get('error') if not ok else None,
+    }
+
+
 def probe_node2_portainer():
     url = settings.node2_portainer_url.rstrip('/') if hasattr(settings, 'node2_portainer_url') else 'https://192.168.1.4:9001'
     # availability TCP/TLS: any HTTP response means reachable
@@ -600,6 +618,7 @@ def run_all_probes():
         ('node2_ai_corp', probe_node2_ai_corp),
         ('node2_dev_factory', probe_node2_dev_factory),
         ('node2_metrics', probe_node2_metrics),
+        ('node3_portainer', probe_node3_portainer),
     ]:
         try:
             results[key] = fn()

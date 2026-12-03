@@ -25,5 +25,6 @@ _(Sin tareas pendientes en cola. Añade ítems `- [ ] [scope] ...` aquí y ejecu
 
 ## Completadas
 
+- [x] [sentinel] v1.9.2: Supervisión real de Nodo 3 (`homelab-node3` · Oracle Cloud ARM64 · `100.90.122.124`, `portainer_agent` `:9001`), exposición estructurada de `node1`/`node2`/`node3` en `/api/state` y `/api/twin` (`0` anomalías)
 - [x] [dev-factory] Integrar `AngelDMW/HomeLab` a HomeLab Dev Factory en modo CI estricto (plantilla `ai-dev-worker-homelab.yml`, `AGENTS.md` y `ROADMAP.md`)
 - [x] [all] Blindar `ai-dev-worker.yml` (preservar `.env.example`), añadir radar de red (`/api/node/network`), control `start/stop/restart` y `docker/prune` en Sentinel/AI Corp, y logs CI de solo lectura en `dev-factory-api`

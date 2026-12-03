@@ -24,7 +24,7 @@ _NAMED_PROBES = (
     "threadfin", "pihole", "unbound_dnssec", "crowdsec_ips",
     "nextcloud", "immich", "jellyfin", "axiom",
     "node2_portainer", "node2_immich_ml", "node2_ai_corp",
-    "node2_dev_factory", "node2_metrics", "nfs_node2_storage",
+    "node2_dev_factory", "node2_metrics", "node3_portainer", "nfs_node2_storage",
 )
 
 
@@ -305,6 +305,11 @@ async def api_state():
             'public_url': settings.public_url,
         }
     })
+
+@app.get('/api/twin')
+async def api_twin():
+    return JSONResponse(STATE.get('twin') or kv_get('last_twin') or {})
+
 
 @app.post('/api/audit')
 async def api_audit():

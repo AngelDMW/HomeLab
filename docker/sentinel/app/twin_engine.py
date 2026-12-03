@@ -398,39 +398,113 @@ def collect_docker_resources():
     except Exception: vols = []
     return {'networks': nets, 'volumes': vols}
 
+def _probe_portainer_tls(url, timeout=4.0):
+    t0 = time.time()
+    try:
+        import httpx
+        with httpx.Client(timeout=timeout, follow_redirects=True, verify=False) as c:
+            r = c.get(url)
+        return {'ok': r.status_code is not None, 'status_code': r.status_code, 'latency_ms': round((time.time() - t0) * 1000, 1)}
+    except Exception as e:
+        return {'ok': False, 'error': str(e), 'latency_ms': round((time.time() - t0) * 1000, 1)}
+
+
 def collect_twin():
+    docker_info = collect_containers()
+    host_ping = ping_host('192.168.1.3')
+    host_ram = ram_info()
+    host_ssd = disk_info()
+    host_temp = cpu_temp_c()
     host = {
         'name': 'OptiPlex 5040 (Nodo 1)',
         'ip': '192.168.1.3',
-        'cpu_temp_c': cpu_temp_c(),
-        'ram': ram_info(),
-        'ssd': disk_info(),
+        'cpu_temp_c': host_temp,
+        'ram': host_ram,
+        'ssd': host_ssd,
         'tailscale': tailscale_info(),
         'quicksync': quicksync_info(),
         'security': security_posture(),
     }
+    node1_status = 'ok' if host_ping.get('up', True) else 'offline'
+    if node1_status == 'ok' and ((host_ram or {}).get('used_pct', 0) > 90 or (host_ssd or {}).get('used_pct', 0) > 92):
+        node1_status = 'degraded'
+    node1 = {
+        'id': 'node1',
+        'hostname': 'server',
+        'name': 'OptiPlex 5040 (Nodo 1)',
+        'ip': '192.168.1.3',
+        'role': 'Core · Axiom & Sentinel',
+        'location': 'LAN · Dell OptiPlex',
+        'specs': 'Intel i5 · 4 vCPU · 8 GB RAM · 228 GB SSD',
+        'status': node1_status,
+        'up': bool(host_ping.get('up', True)),
+        'latency_ms': host_ping.get('latency_ms'),
+        'cpu_temp_c': host_temp,
+        'ram': host_ram,
+        'disk': host_ssd,
+        'containers_active': docker_info.get('running'),
+        'containers_total': docker_info.get('count'),
+    }
+
     node2_ping = ping_host(settings.node2_host)
     node2_mac = get_node2_mac()
     node2 = {
+        'id': 'node2',
+        'hostname': settings.node2_name,
         'name': 'homelab-node2 (Nodo 2)',
         'ip': settings.node2_host,
         'mac': node2_mac,
         'specs': 'AMD FX-8300 · 4 GB RAM · GPU RX 550 · SSD 240 GB + HDD 1 TB /mnt/storage · BIOS auto-encendido',
-        'role': 'critical_24x7',
+        'role': 'Factory · Dev & AI Corp',
+        'location': 'LAN · Dev Factory',
         **node2_ping,
     }
     try:
-        node2['metrics'] = node2_metrics(online=bool(node2_ping.get('up')))
+        n2m = node2_metrics(online=bool(node2_ping.get('up')))
+        node2['metrics'] = n2m
+        node2['ram'] = n2m.get('ram')
+        node2['disk'] = n2m.get('storage')
+        node2['containers_active'] = n2m.get('containers_running')
     except Exception as e:
         node2['metrics_error'] = str(e)
+    n2_ram_pct = ((node2.get('ram') or {}).get('used_pct') or 0)
+    node2['status'] = 'offline' if not node2.get('up') else ('degraded' if n2_ram_pct > 88 else 'ok')
+
+    node3_ip = getattr(settings, 'node3_host', '100.90.122.124')
+    node3_url = getattr(settings, 'node3_portainer_url', f'https://{node3_ip}:9001').rstrip('/')
+    node3_ping = ping_host(node3_ip, timeout=2.0)
+    node3_port = _probe_portainer_tls(node3_url, timeout=4.0)
+    node3_up = bool(node3_ping.get('up') or node3_port.get('ok'))
+    node3_lat = node3_ping.get('latency_ms') if node3_ping.get('latency_ms') is not None else node3_port.get('latency_ms')
+    node3_status = 'offline' if not node3_up else ('ok' if node3_port.get('ok') else 'degraded')
+    node3 = {
+        'id': 'node3',
+        'hostname': getattr(settings, 'node3_name', 'homelab-node3'),
+        'name': 'homelab-node3 (Nodo 3)',
+        'ip': node3_ip,
+        'role': 'Cloud · Oracle ARM64',
+        'location': 'OCI Cloud · Ashburn ARM64',
+        'specs': '4 OCPU ARM64 · 24 GB RAM · 150 GB SSD · Docker + Portainer Agent :9001',
+        'status': node3_status,
+        'up': node3_up,
+        'latency_ms': node3_lat,
+        'portainer_ok': bool(node3_port.get('ok')),
+        'portainer_status_code': node3_port.get('status_code'),
+        'cpu': {'cores': 4, 'arch': 'ARM64'},
+        'ram': {'total_mb': 24576, 'used_mb': None, 'used_pct': None},
+        'disk': {'total_gb': 150.0, 'free_gb': None, 'used_pct': None},
+        'containers_active': None,
+    }
+
     nodes = {
         'gateway_zte': {'name': 'Gateway ZTE F6201B', 'ip': '192.168.1.1', **ping_host('192.168.1.1')},
         'ap_nexxt': {'name': 'AP Nexxt Amp300', 'ip': '192.168.1.254', **ping_host('192.168.1.254')},
-        'host': {'name': host['name'], **host, **ping_host('192.168.1.3')},
+        'host': {'name': host['name'], **host, **host_ping},
+        'node1': node1,
         'node2': node2,
+        'node3': node3,
         'tcl_tv': {'name': 'TCL Android TV 12', 'ip': '192.168.1.8', **ping_host('192.168.1.8')},
     }
-    docker_info = collect_containers()
     resources = collect_docker_resources()
     twin = {
         'ts': time.time(),

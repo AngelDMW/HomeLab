@@ -38,5 +38,9 @@ class Settings:
     node2_storage_path: str = _get('NODE2_STORAGE_PATH', '/mnt/storage')
     node2_ml_url: str = _get('NODE2_ML_URL', 'http://192.168.1.4:3003')
     node2_portainer_url: str = _get('NODE2_PORTAINER_URL', 'https://192.168.1.4:9001')
+    # Node 3 (Oracle Cloud ARM64 via Tailscale)
+    node3_host: str = _get('NODE3_TAILSCALE_IP', '100.90.122.124')
+    node3_name: str = _get('NODE3_NAME', 'homelab-node3')
+    node3_portainer_url: str = _get('NODE3_PORTAINER_URL', '').strip() or f"https://{_get('NODE3_TAILSCALE_IP', '100.90.122.124')}:9001"
 
 settings = Settings()

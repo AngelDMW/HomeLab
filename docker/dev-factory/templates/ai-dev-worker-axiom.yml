@@ -105,7 +105,10 @@ jobs:
           if [ -f apps/api/requirements.txt ]; then
             python3 -m pip install -r apps/api/requirements.txt
           fi
-          python3 -m pip install pytest
+          if [ -f apps/api/requirements-dev.txt ]; then
+            python3 -m pip install -r apps/api/requirements-dev.txt
+          fi
+          python3 -m pip install pytest pytest-asyncio
 
       - name: Cache Web npm dependencies
         if: ${{ inputs.verify_scope == 'web' || inputs.verify_scope == 'all' }}
@@ -183,7 +186,7 @@ jobs:
             echo "[verify:api] py_compile OK (${#PY_FILES[@]} files)."
             if find apps/api -maxdepth 4 \( -name 'test_*.py' -o -name '*_test.py' \) | grep -q .; then
               echo "[verify:api] Running pytest"
-              (cd apps/api && pytest -q)
+              PYTHONPATH="$PWD" pytest -q apps/api/tests
             else
               echo "[verify:api] No pytest files found yet; py_compile passed."
             fi

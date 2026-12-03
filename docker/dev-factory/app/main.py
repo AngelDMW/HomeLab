@@ -95,6 +95,32 @@ class ProjectUpdate(BaseModel):
     roadmap_path: str | None = Field(default=None, min_length=1, max_length=255)
 
 
+PROJECT_VERIFY_SCOPES: dict[str, tuple[str, ...]] = {
+    "el-patio": ("api", "web", "mobile", "all"),
+    "dressme": ("api", "mobile", "all"),
+    "homelab": ("nexus", "dev-factory", "sentinel", "compose", "all"),
+    "axiom": ("api", "web", "all"),
+}
+
+PROJECT_DEFAULT_VERIFY_SCOPE: dict[str, str] = {
+    "el-patio": "api",
+    "dressme": "api",
+    "homelab": "nexus",
+    "axiom": "all",
+}
+
+
+def normalize_project_verify_scope(project_slug: str, verify_scope: str) -> str:
+    slug = (project_slug or "").strip().lower()
+    scope = (verify_scope or "").strip().lower()
+    allowed = PROJECT_VERIFY_SCOPES.get(slug)
+    if not allowed:
+        return scope or "all"
+    if scope in allowed:
+        return scope
+    return PROJECT_DEFAULT_VERIFY_SCOPE.get(slug, allowed[0])
+
+
 class TicketCreate(BaseModel):
     project_slug: str
     title: str = Field(..., min_length=3, max_length=200)
@@ -102,6 +128,13 @@ class TicketCreate(BaseModel):
     verify_scope: Literal["api", "web", "mobile", "nexus", "dev-factory", "sentinel", "compose", "all"] = "api"
     model: str | None = None
     max_retries: int = Field(default=3, ge=1, le=5)
+
+
+class TicketUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=3, max_length=200)
+    spec_md: str | None = Field(default=None, min_length=10)
+    verify_scope: Literal["api", "web", "mobile", "nexus", "dev-factory", "sentinel", "compose", "all"] | None = None
+    status: Literal["cancelled"] | None = None
 
 
 class FeedbackRequest(BaseModel):
@@ -313,6 +346,65 @@ async def read_ticket(ticket_id: int) -> dict[str, Any]:
         runs = get_ticket_runs(conn, ticket_id)
     ticket["runs"] = runs
     return ticket
+
+
+@app.patch("/api/tickets/{ticket_id}", dependencies=[Depends(require_corp_token)])
+async def update_ticket(ticket_id: int, payload: TicketUpdate) -> dict[str, Any]:
+    now = utc_now_iso()
+    with db_session() as conn:
+        ticket = get_ticket(conn, ticket_id)
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+
+        current_status = str(ticket.get("status") or "").strip().lower()
+        if current_status not in ("backlog", "failed"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Ticket #{ticket_id} cannot be modified in status '{current_status}' (only backlog or failed)",
+            )
+
+        updates: list[str] = []
+        params: list[Any] = []
+
+        if payload.title is not None:
+            clean_title = payload.title.strip()
+            if len(clean_title) < 3:
+                raise HTTPException(status_code=422, detail="title must be at least 3 characters")
+            updates.append("title = ?")
+            params.append(clean_title)
+
+        if payload.spec_md is not None:
+            clean_spec = payload.spec_md.strip()
+            if len(clean_spec) < 10:
+                raise HTTPException(status_code=422, detail="spec_md must be at least 10 characters")
+            updates.append("spec_md = ?")
+            params.append(clean_spec)
+
+        if payload.verify_scope is not None:
+            norm_scope = normalize_project_verify_scope(
+                str(ticket.get("project_slug") or ""),
+                payload.verify_scope,
+            )
+            updates.append("verify_scope = ?")
+            params.append(norm_scope)
+
+        if payload.status is not None:
+            updates.append("status = ?")
+            params.append(payload.status)
+            if payload.status == "cancelled":
+                updates.append("last_error = ?")
+                params.append("Cancelled by operator")
+
+        if not updates:
+            raise HTTPException(status_code=422, detail="At least one field must be provided")
+
+        updates.append("updated_at = ?")
+        params.append(now)
+        params.append(ticket_id)
+        set_sql = ", ".join(updates)
+        conn.execute(f"UPDATE tickets SET {set_sql} WHERE id = ?", params)
+        updated = get_ticket(conn, ticket_id)
+    return {"ticket": updated}
 
 
 _LOG_SECRET_PATTERNS = (

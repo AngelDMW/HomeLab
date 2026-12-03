@@ -7,6 +7,8 @@ protegidos por X-Corp-Token.
 from __future__ import annotations
 
 import asyncio
+import json
+import sqlite3
 import os
 import re
 import secrets
@@ -48,8 +50,16 @@ SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 
 _CONTAINERS_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 _STORAGE_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
+_NETWORK_CACHE: dict[str, Any] = {"ts": 0.0, "data": None}
 CONTAINERS_CACHE_TTL = 15.0
 STORAGE_CACHE_TTL = 60.0
+NETWORK_CACHE_TTL = 20.0
+ALLOWED_CONTAINER_ACTIONS = frozenset({"restart", "start", "stop"})
+MAC_RE = re.compile(r"^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$")
+PIHOLE_FTL_DB_CANDIDATES = (
+    "/hostfs/var/lib/docker/volumes/pihole_pihole_data/_data/pihole-FTL.db",
+    "/var/lib/docker/volumes/pihole_pihole_data/_data/pihole-FTL.db",
+)
 
 NEXTCLOUD_FILES_CANDIDATES = (
     "/hostfs/var/lib/docker/volumes/nextcloud_nextcloud_data/_data/data/mrdavid/files",
@@ -341,20 +351,27 @@ async def node1_container_logs(
     }
 
 
-@router.post("/api/node/containers/{name}/restart")
-async def node1_restart_container(
+@router.post("/api/node/containers/{name}/{action}")
+async def node1_container_action(
     name: str,
+    action: str,
     x_corp_token: str = Header(default=""),
 ) -> dict[str, Any]:
     _require_node_token(x_corp_token)
     cname = _validate_container_name(name)
+    act = (action or "").strip().lower()
+    if act not in ALLOWED_CONTAINER_ACTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Acción inválida: {action}. Usa restart, start o stop.",
+        )
     if cname in BLOCKED_RESTART_CONTAINERS:
         raise HTTPException(
             status_code=403,
-            detail=f"Reinicio bloqueado por seguridad anti auto-corte para {cname}",
+            detail=f"Acción {act} bloqueada por seguridad anti auto-corte para {cname}",
         )
 
-    def _do_restart() -> dict[str, Any]:
+    def _do_action() -> dict[str, Any]:
         cli = docker_client()
         if not cli:
             raise HTTPException(status_code=503, detail="Docker daemon no disponible en Nodo 1")
@@ -362,7 +379,12 @@ async def node1_restart_container(
             c = cli.containers.get(cname)
         except Exception as exc:
             raise HTTPException(status_code=404, detail=f"Contenedor no encontrado: {cname}") from exc
-        c.restart(timeout=12)
+        if act == "restart":
+            c.restart(timeout=12)
+        elif act == "start":
+            c.start()
+        elif act == "stop":
+            c.stop(timeout=12)
         c.reload()
         state = (c.attrs or {}).get("State") or {}
         health = ((state.get("Health") or {}).get("Status")) or "none"
@@ -372,19 +394,268 @@ async def node1_restart_container(
             "health": str(health),
         }
 
-    detail = await asyncio.to_thread(_do_restart)
+    detail = await asyncio.to_thread(_do_action)
     _CONTAINERS_CACHE["ts"] = 0.0
     try:
-        add_repair(cname, "restart_container", 1, "ok", {"detail": detail, "source": "axiom-node-gateway"}, None)
+        add_repair(cname, f"{act}_container", 1, "ok", {"detail": detail, "source": "axiom-node-gateway"}, None)
     except Exception:
         pass
     return {
         "ok": True,
         "node": "node1",
         "container": cname,
+        "action": act,
         **detail,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
+
+
+@router.post("/api/node/docker/prune")
+async def node1_docker_prune(
+    x_corp_token: str = Header(default=""),
+) -> dict[str, Any]:
+    _require_node_token(x_corp_token)
+
+    def _do_prune() -> dict[str, Any]:
+        cli = docker_client()
+        if not cli:
+            raise HTTPException(status_code=503, detail="Docker daemon no disponible en Nodo 1")
+        img_res = cli.images.prune(filters={"dangling": True}) or {}
+        img_reclaimed = int(img_res.get("SpaceReclaimed") or 0)
+        deleted_list = img_res.get("ImagesDeleted") or []
+        images_deleted = len(deleted_list) if isinstance(deleted_list, list) else 0
+
+        build_reclaimed = 0
+        try:
+            build_res = cli.api.prune_builds() or {}
+            build_reclaimed = int(build_res.get("SpaceReclaimed") or 0)
+        except Exception:
+            build_reclaimed = 0
+
+        total_bytes = max(0, img_reclaimed + build_reclaimed)
+        return {
+            "reclaimed_bytes": total_bytes,
+            "reclaimed_mb": round(total_bytes / (1024 * 1024), 2),
+            "images_deleted": images_deleted,
+            "build_cache_reclaimed_mb": round(max(0, build_reclaimed) / (1024 * 1024), 2),
+            "volumes_touched": False,
+        }
+
+    detail = await asyncio.to_thread(_do_prune)
+    _STORAGE_CACHE["ts"] = 0.0
+    try:
+        add_repair("docker-host", "docker_prune", 1, "ok", {"detail": detail, "source": "axiom-node-gateway"}, None)
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "node": "node1",
+        **detail,
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+
+
+def _is_lan_ip(ip: str, dev: str = "") -> bool:
+    if not ip or ":" in ip:
+        return False
+    if ip.startswith("127.") or ip.startswith("169.254.") or ip.startswith("100."):
+        return False
+    if dev and (dev.startswith("br-") or dev.startswith("docker") or dev.startswith("veth") or dev.startswith("tailscale") or dev == "lo"):
+        return False
+    if ip.startswith("172."):
+        parts = ip.split(".")
+        if len(parts) == 4 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
+            return False
+    return True
+
+
+def _collect_network_sync() -> dict[str, Any]:
+    sources_used: list[str] = []
+    lan_by_ip: dict[str, dict[str, Any]] = {}
+
+    # 1. ip neigh (via host network namespace)
+    try:
+        proc = subprocess.run(
+            ["nsenter", "-t", "1", "-m", "-u", "-n", "-i", "--", "ip", "-4", "neigh", "show"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            sources_used.append("ip_neigh")
+            for raw_line in proc.stdout.splitlines():
+                parts = raw_line.strip().split()
+                if len(parts) < 4:
+                    continue
+                ip = parts[0]
+                dev = parts[parts.index("dev") + 1] if "dev" in parts and parts.index("dev") + 1 < len(parts) else ""
+                if not _is_lan_ip(ip, dev):
+                    continue
+                mac = ""
+                if "lladdr" in parts and parts.index("lladdr") + 1 < len(parts):
+                    cand = parts[parts.index("lladdr") + 1].lower()
+                    if MAC_RE.match(cand):
+                        mac = cand
+                state = parts[-1].upper()
+                lan_by_ip[ip] = {
+                    "ip": ip,
+                    "mac": mac,
+                    "hostname": "",
+                    "state": state,
+                }
+    except Exception:
+        pass
+
+    # 2. /proc/net/arp (complements MACs or acts as fallback)
+    try:
+        arp_path = "/proc/net/arp"
+        if os.path.isfile(arp_path):
+            with open(arp_path, "r", encoding="utf-8", errors="ignore") as fh:
+                lines = fh.readlines()[1:]
+            if lines:
+                sources_used.append("proc_arp")
+            for line in lines:
+                cols = line.split()
+                if len(cols) < 6:
+                    continue
+                ip, _hw, flags, mac, _mask, dev = cols[:6]
+                if not _is_lan_ip(ip, dev):
+                    continue
+                mac_clean = mac.lower() if MAC_RE.match(mac) and mac != "00:00:00:00:00:00" else ""
+                existing = lan_by_ip.get(ip)
+                if existing:
+                    if not existing["mac"] and mac_clean:
+                        existing["mac"] = mac_clean
+                else:
+                    lan_by_ip[ip] = {
+                        "ip": ip,
+                        "mac": mac_clean,
+                        "hostname": "",
+                        "state": "REACHABLE" if flags != "0x0" else "STALE",
+                    }
+    except Exception:
+        pass
+
+    # 3. Pi-hole FTL SQLite (read-only enrichment for hostnames & recent LAN clients)
+    pihole_db = next((cand for cand in PIHOLE_FTL_DB_CANDIDATES if os.path.isfile(cand)), None)
+    if pihole_db:
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{pihole_db}?mode=ro", uri=True, timeout=2.0)
+            cur = conn.cursor()
+            cutoff = int(time.time()) - 86400
+            rows = cur.execute(
+                """
+                SELECT na.ip, n.hwaddr, na.name, n.macVendor, n.lastQuery
+                FROM network n
+                JOIN network_addresses na ON na.network_id = n.id
+                WHERE na.ip LIKE '192.168.%' AND (n.lastQuery >= ? OR na.lastSeen >= ?)
+                ORDER BY n.lastQuery DESC
+                LIMIT 100
+                """,
+                (cutoff, cutoff),
+            ).fetchall()
+            sources_used.append("pihole_ftl")
+            for ip, hwaddr, name, vendor, _last_q in rows:
+                ip_s = str(ip or "").strip()
+                if not _is_lan_ip(ip_s):
+                    continue
+                hw_s = str(hwaddr or "").strip().lower()
+                mac_s = hw_s if MAC_RE.match(hw_s) and hw_s != "00:00:00:00:00:00" else ""
+                host_s = str(name or "").strip()
+                if ip_s in lan_by_ip:
+                    if not lan_by_ip[ip_s]["hostname"] and host_s:
+                        lan_by_ip[ip_s]["hostname"] = host_s
+                    if not lan_by_ip[ip_s]["mac"] and mac_s:
+                        lan_by_ip[ip_s]["mac"] = mac_s
+                else:
+                    lan_by_ip[ip_s] = {
+                        "ip": ip_s,
+                        "mac": mac_s,
+                        "hostname": host_s,
+                        "state": "ACTIVE_DNS",
+                    }
+        except Exception:
+            pass
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    # Filter out FAILED entries with no MAC (pure dead ARP probes)
+    lan_devices = [
+        d for d in lan_by_ip.values()
+        if not (d["state"] == "FAILED" and not d["mac"])
+    ]
+    lan_devices.sort(key=lambda d: tuple(int(x) for x in d["ip"].split(".")) if d["ip"].count(".") == 3 else (999,))
+
+    # 4. Tailscale peers (via host network namespace)
+    tailscale_peers: list[dict[str, Any]] = []
+    try:
+        proc = subprocess.run(
+            ["nsenter", "-t", "1", "-m", "-u", "-n", "-i", "--", "tailscale", "status", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=4,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            ts_data = json.loads(proc.stdout)
+            sources_used.append("tailscale")
+            entries: list[dict[str, Any]] = []
+            if isinstance(ts_data.get("Self"), dict):
+                entries.append(ts_data["Self"])
+            peers_map = ts_data.get("Peer")
+            if isinstance(peers_map, dict):
+                entries.extend(v for v in peers_map.values() if isinstance(v, dict))
+            for peer in entries:
+                ips = peer.get("TailscaleIPs") or []
+                ipv4 = next((str(x) for x in ips if isinstance(x, str) and "." in x), str(ips[0]) if ips else "")
+                dns_name = str(peer.get("DNSName") or "").rstrip(".")
+                host = str(peer.get("HostName") or (dns_name.split(".")[0] if dns_name else "")).strip()
+                tailscale_peers.append({
+                    "name": host or ipv4 or "unknown",
+                    "ip": ipv4,
+                    "online": bool(peer.get("Online", False)),
+                    "os": str(peer.get("OS") or "").strip(),
+                })
+            tailscale_peers.sort(key=lambda p: (not p["online"], p["name"].lower()))
+    except Exception:
+        pass
+
+    unique_keys: set[str] = {f"lan:{d['ip']}" for d in lan_devices}
+    for peer in tailscale_peers:
+        if peer.get("ip"):
+            unique_keys.add(f"ts:{peer['ip']}")
+
+    return {
+        "ok": True,
+        "node": "node1",
+        "sources_used": sources_used,
+        "lan_devices": lan_devices,
+        "tailscale_peers": tailscale_peers,
+        "lan_count": len(lan_devices),
+        "tailscale_count": len(tailscale_peers),
+        "tailscale_online_count": sum(1 for p in tailscale_peers if p.get("online")),
+        "total_unique_devices": len(unique_keys),
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+
+
+@router.get("/api/node/network")
+async def node1_network(
+    refresh: bool = Query(default=False),
+    x_corp_token: str = Header(default=""),
+) -> dict[str, Any]:
+    _require_node_token(x_corp_token)
+    now = time.monotonic()
+    if not refresh and _NETWORK_CACHE["data"] is not None and (now - _NETWORK_CACHE["ts"]) < NETWORK_CACHE_TTL:
+        return {**_NETWORK_CACHE["data"], "cached": True}
+    data = await asyncio.to_thread(_collect_network_sync)
+    _NETWORK_CACHE["ts"] = time.monotonic()
+    _NETWORK_CACHE["data"] = data
+    return {**data, "cached": False}
 
 
 @router.get("/api/node/storage")

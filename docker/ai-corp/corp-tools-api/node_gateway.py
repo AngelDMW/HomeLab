@@ -7,6 +7,7 @@ almacenamiento incluyendo /mnt/storage/homelab-offload) y reinicio seguro
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import secrets
@@ -26,6 +27,7 @@ OFFLOAD_PATH = "/mnt/storage/homelab-offload"
 
 CONTAINER_NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$")
 BLOCKED_RESTART_CONTAINERS = frozenset({"corp-tools-api"})
+ALLOWED_CONTAINER_ACTIONS = frozenset({"restart", "start", "stop"})
 
 SECRET_PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (re.compile("sk-" + "or-" + r"[A-Za-z0-9_-]{8,}"), "[REDACTED_KEY]"),
@@ -321,17 +323,24 @@ async def node2_container_logs(
     }
 
 
-@router.post("/api/node/containers/{name}/restart")
-async def node2_restart_container(
+@router.post("/api/node/containers/{name}/{action}")
+async def node2_container_action(
     name: str,
+    action: str,
     x_corp_token: str = Header(default=""),
 ) -> dict[str, Any]:
     _require_node_token(x_corp_token)
     cname = _validate_container_name(name)
+    act = (action or "").strip().lower()
+    if act not in ALLOWED_CONTAINER_ACTIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Acción inválida: {action}. Usa restart, start o stop.",
+        )
     if cname in BLOCKED_RESTART_CONTAINERS:
         raise HTTPException(
             status_code=403,
-            detail=f"Reinicio bloqueado por seguridad anti auto-corte para {cname}",
+            detail=f"Acción {act} bloqueada por seguridad anti auto-corte para {cname}",
         )
 
     async with _docker_client(timeout=20.0) as client:
@@ -341,9 +350,18 @@ async def node2_restart_container(
         if inspect_r.status_code != 200:
             raise HTTPException(status_code=502, detail=f"Error Docker inspect HTTP {inspect_r.status_code}")
 
-        restart_r = await client.post(f"/containers/{cname}/restart", params={"t": "12"})
-        if restart_r.status_code not in (200, 204):
-            raise HTTPException(status_code=502, detail=f"Error Docker restart HTTP {restart_r.status_code}")
+        if act == "restart":
+            act_r = await client.post(f"/containers/{cname}/restart", params={"t": "12"})
+            ok_codes = (200, 204)
+        elif act == "start":
+            act_r = await client.post(f"/containers/{cname}/start")
+            ok_codes = (200, 204, 304)
+        else:
+            act_r = await client.post(f"/containers/{cname}/stop", params={"t": "12"})
+            ok_codes = (200, 204, 304)
+
+        if act_r.status_code not in ok_codes:
+            raise HTTPException(status_code=502, detail=f"Error Docker {act} HTTP {act_r.status_code}")
 
         after_r = await client.get(f"/containers/{cname}/json")
         state = (after_r.json().get("State") or {}) if after_r.status_code == 200 else {}
@@ -354,9 +372,50 @@ async def node2_restart_container(
         "ok": True,
         "node": "node2",
         "container": cname,
-        "status": str(state.get("Status") or "running"),
-        "running": bool(state.get("Running", True)),
+        "action": act,
+        "status": str(state.get("Status") or "unknown"),
+        "running": bool(state.get("Running", act != "stop")),
         "health": str(health),
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+
+
+@router.post("/api/node/docker/prune")
+async def node2_docker_prune(
+    x_corp_token: str = Header(default=""),
+) -> dict[str, Any]:
+    _require_node_token(x_corp_token)
+
+    async with _docker_client(timeout=30.0) as client:
+        img_r = await client.post(
+            "/images/prune",
+            params={"filters": json.dumps({"dangling": ["true"]})},
+        )
+        if img_r.status_code != 200:
+            raise HTTPException(status_code=502, detail=f"Error Docker images/prune HTTP {img_r.status_code}")
+        img_data = img_r.json() or {}
+        img_reclaimed = int(img_data.get("SpaceReclaimed") or 0)
+        deleted_list = img_data.get("ImagesDeleted") or []
+        images_deleted = len(deleted_list) if isinstance(deleted_list, list) else 0
+
+        build_reclaimed = 0
+        try:
+            bld_r = await client.post("/build/prune")
+            if bld_r.status_code == 200:
+                build_reclaimed = int((bld_r.json() or {}).get("SpaceReclaimed") or 0)
+        except Exception:
+            build_reclaimed = 0
+
+    total_bytes = max(0, img_reclaimed + build_reclaimed)
+    _STORAGE_CACHE["ts"] = 0.0
+    return {
+        "ok": True,
+        "node": "node2",
+        "reclaimed_bytes": total_bytes,
+        "reclaimed_mb": round(total_bytes / (1024 * 1024), 2),
+        "images_deleted": images_deleted,
+        "build_cache_reclaimed_mb": round(max(0, build_reclaimed) / (1024 * 1024), 2),
+        "volumes_touched": False,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
 

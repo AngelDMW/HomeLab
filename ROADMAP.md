@@ -26,3 +26,4 @@ _(Sin tareas pendientes en cola. Añade ítems `- [ ] [scope] ...` aquí y ejecu
 ## Completadas
 
 - [x] [dev-factory] Integrar `AngelDMW/HomeLab` a HomeLab Dev Factory en modo CI estricto (plantilla `ai-dev-worker-homelab.yml`, `AGENTS.md` y `ROADMAP.md`)
+- [x] [all] Blindar `ai-dev-worker.yml` (preservar `.env.example`), añadir radar de red (`/api/node/network`), control `start/stop/restart` y `docker/prune` en Sentinel/AI Corp, y logs CI de solo lectura en `dev-factory-api`

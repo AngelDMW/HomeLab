@@ -181,6 +181,14 @@ class GitHubClient:
         data = await self._request("GET", f"/repos/{repo_full_name}/actions/runs/{run_id}/jobs")
         return data.get("jobs", [])
 
+    async def get_job_logs(self, repo_full_name: str, job_id: int) -> str | None:
+        url = f"{GITHUB_API_BASE}/repos/{repo_full_name}/actions/jobs/{job_id}/logs"
+        async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
+            resp = await client.get(url, headers=self._headers())
+        if resp.status_code == 200:
+            return resp.text
+        return None
+
     async def cancel_workflow_run(self, repo_full_name: str, run_id: int) -> None:
         await self._request(
             "POST",

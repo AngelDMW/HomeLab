@@ -272,6 +272,7 @@ jobs:
               echo "1. Read AGENTS.md before making edits and respect Node 1 / Node 2 architecture and RAM limits."
               echo "2. Implement ONLY minimal, clean, well-tested changes strictly aligned with the ticket/feedback."
               echo "3. NEVER create, read, print, or modify secrets, .env files, .sqlite* databases, .pem keys, or .github/workflows/."
+              echo "3b. PROHIBIDO borrar o modificar archivos .env.example o tocar archivos fuera del alcance estricto del ticket."
               echo "4. NEVER attempt SSH connections or remote deployments to Node 1 or Node 2."
               echo "5. Do NOT run git commit or git push; leave your changes in the working tree."
               echo ""
@@ -290,7 +291,8 @@ jobs:
 
             # Guard: never allow workflow or secret modifications
             git checkout -- .github/workflows/ 2>/dev/null || true
-            find . -maxdepth 4 \( -name '.env' -o -name '.env.*' -o -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.pem' \) -not -path './.git/*' -delete 2>/dev/null || true
+            find . -maxdepth 4 \( -name '.env' -o -name '.env.*' -o -name '*.sqlite' -o -name '*.sqlite3' -o -name '*.pem' \) -not -name '.env.example' -not -path './.git/*' -delete 2>/dev/null || true
+            git checkout HEAD -- '**/.env.example' 2>/dev/null || true
 
             echo "--- Running verification (scope=$VERIFY_SCOPE) ---"
             if run_verify > "$LAST_LOG" 2>&1; then
@@ -309,6 +311,11 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" --body "$(printf '### HomeLab Dev Factory — Verification Failed (3/3 attempts)\n\n- **Branch:** `%s`\n- **Scope:** `%s`\n- **Model:** `%s`\n\n```text\n%s\n```' "$BRANCH_NAME" "$VERIFY_SCOPE" "$MODEL_ID" "$ERR_SNIPPET")"
             exit 1
           fi
+
+      - name: Restore accidentally modified or deleted .env.example templates
+        run: |
+          set -euo pipefail
+          git checkout HEAD -- '**/.env.example' 2>/dev/null || true
 
       - name: Mandatory security guard (secrets & forbidden files scan)
         run: |

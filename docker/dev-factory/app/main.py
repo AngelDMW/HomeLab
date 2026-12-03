@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import logging
 import os
 import secrets
@@ -312,6 +313,153 @@ async def read_ticket(ticket_id: int) -> dict[str, Any]:
         runs = get_ticket_runs(conn, ticket_id)
     ticket["runs"] = runs
     return ticket
+
+
+_LOG_SECRET_PATTERNS = (
+    (re.compile("sk-" + "or-" + r"[A-Za-z0-9_-]{8,}"), "[REDACTED_KEY]"),
+    (re.compile("ghp" + "_" + r"[A-Za-z0-9]{12,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile("github_" + "pat_" + r"[A-Za-z0-9_]{12,}"), "[REDACTED_GH_TOKEN]"),
+    (re.compile("AI" + "za" + r"[0-9A-Za-z_-]{20,}"), "[REDACTED_API_KEY]"),
+    (re.compile(r"(?i)(authorization\s*:\s*bearer\s+)[^\s,'\"\]]+"), r"\1[REDACTED]"),
+    (re.compile(r"(?i)((?:api[_-]?key|secret|token|password|passwd|x-corp-token)\s*[=:]\s*['\"]?)[^\s,'\"&;\]]+"), r"\1[REDACTED]"),
+)
+
+
+def _sanitize_ci_log(raw: str) -> str:
+    out = raw
+    for pat, repl in _LOG_SECRET_PATTERNS:
+        out = pat.sub(repl, out)
+    return out
+
+
+def _extract_failed_log_excerpt(raw_log: str, failed_step_name: str = "", max_lines: int = 60) -> str:
+    clean = _sanitize_ci_log(raw_log or "")
+    lines = clean.splitlines()
+    if not lines:
+        return ""
+    # Search from the end for the actual GitHub Actions error / failure marker
+    err_idx = -1
+    for idx in range(len(lines) - 1, -1, -1):
+        low = lines[idx].lower()
+        if "##[error]process completed with exit code" in low or "##[error]" in low:
+            err_idx = idx
+            break
+    if err_idx == -1:
+        for idx in range(len(lines) - 1, -1, -1):
+            low = lines[idx].lower()
+            if "error:" in low or "[security-guard]" in low:
+                err_idx = idx
+                break
+    if err_idx >= 0:
+        start = max(0, err_idx - (max_lines - 10))
+        end = min(len(lines), err_idx + 10)
+        snippet = lines[start:end]
+    else:
+        snippet = lines[-max_lines:]
+    return "\n".join(snippet)[-6000:]
+
+
+@app.get("/api/tickets/{ticket_id}/logs", dependencies=[Depends(require_corp_token)])
+async def read_ticket_logs(ticket_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        ticket = get_ticket(conn, ticket_id)
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        project = get_project(conn, ticket["project_slug"])
+        runs = get_ticket_runs(conn, ticket_id)
+
+    repo = (project.get("repo_full_name") or project.get("github_repo") or "") if project else ""
+    latest_run = runs[0] if runs else None
+    run_id = (latest_run.get("github_run_id") if latest_run else None) or ticket.get("github_run_id")
+    steps: list[dict[str, Any]] = []
+    if latest_run and latest_run.get("steps_json"):
+        try:
+            parsed = json.loads(latest_run["steps_json"])
+            if isinstance(parsed, list):
+                steps = parsed
+        except Exception:
+            steps = []
+
+    failed_step_obj = next(
+        (s for s in steps if str(s.get("conclusion") or "").lower() in ("failure", "timed_out", "cancelled")),
+        None,
+    )
+    failed_step = (
+        f"{failed_step_obj.get('number')}. {failed_step_obj.get('name')}"
+        if failed_step_obj and failed_step_obj.get("name")
+        else None
+    )
+
+    job_name = None
+    job_id = None
+    log_excerpt = ""
+    logs_available = False
+    gh_error = None
+
+    if repo and run_id:
+        gh = GitHubClient()
+        try:
+            jobs = await gh.get_run_jobs(repo, int(run_id))
+            target_job = next(
+                (j for j in jobs if str(j.get("conclusion") or "").lower() in ("failure", "timed_out", "cancelled")),
+                jobs[0] if jobs else None,
+            )
+            if target_job:
+                job_id = target_job.get("id")
+                job_name = target_job.get("name")
+                if not steps and isinstance(target_job.get("steps"), list):
+                    steps = [
+                        {
+                            "job": job_name,
+                            "number": s.get("number"),
+                            "name": s.get("name"),
+                            "status": s.get("status"),
+                            "conclusion": s.get("conclusion"),
+                        }
+                        for s in target_job["steps"]
+                    ]
+                    if not failed_step:
+                        fs = next(
+                            (s for s in steps if str(s.get("conclusion") or "").lower() in ("failure", "timed_out", "cancelled")),
+                            None,
+                        )
+                        if fs and fs.get("name"):
+                            failed_step = f"{fs.get('number')}. {fs.get('name')}"
+                if job_id:
+                    raw_log = await gh.get_job_logs(repo, int(job_id))
+                    if raw_log:
+                        step_name_only = failed_step_obj.get("name", "") if failed_step_obj else ""
+                        log_excerpt = _extract_failed_log_excerpt(raw_log, failed_step_name=step_name_only, max_lines=60)
+                        logs_available = bool(log_excerpt)
+        except Exception as exc:
+            gh_error = str(exc)
+
+    return {
+        "ok": True,
+        "ticket_id": ticket_id,
+        "project_slug": ticket.get("project_slug"),
+        "title": ticket.get("title"),
+        "status": ticket.get("status"),
+        "repo": repo,
+        "run_id": run_id,
+        "conclusion": latest_run.get("conclusion") if latest_run else None,
+        "failed_step": failed_step,
+        "error_summary": ticket.get("last_error"),
+        "steps": [
+            {
+                "number": s.get("number"),
+                "name": s.get("name"),
+                "status": s.get("status"),
+                "conclusion": s.get("conclusion"),
+            }
+            for s in steps
+        ],
+        "job_name": job_name,
+        "job_id": job_id,
+        "logs_available": logs_available,
+        "log_excerpt": log_excerpt,
+        "github_error": gh_error,
+    }
 
 
 @app.post("/api/tickets/{ticket_id}/dispatch", dependencies=[Depends(require_corp_token)])

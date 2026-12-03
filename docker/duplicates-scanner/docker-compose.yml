@@ -1,0 +1,32 @@
+services:
+  duplicates-scanner:
+    image: python:3.12-alpine
+    container_name: duplicates-scanner
+    restart: unless-stopped
+    volumes:
+      - ../../scripts:/app/scripts:ro
+      - /mnt/storage/homelab-offload:/scan/offload:ro
+      - nextcloud_nextcloud_data:/scan/nextcloud:ro
+      - duplicates-reports:/reports
+    mem_limit: 128m
+    command: >
+      sh -c "
+        while true; do
+          echo '=== Duplicates scan started at $(date -u) ==='
+          python3 /app/scripts/find_duplicates.py /scan/offload --output /reports/duplicates-offload-$(date +%F).json
+          python3 /app/scripts/find_duplicates.py /scan/nextcloud --output /reports/duplicates-nextcloud-$(date +%F).json
+          echo '=== Duplicates scan completed at $(date -u) ==='
+          sleep 86400
+        done
+      "
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  nextcloud_nextcloud_data:
+    external: true
+  duplicates-reports:
+    driver: local

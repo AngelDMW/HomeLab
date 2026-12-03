@@ -17,9 +17,10 @@ import subprocess
 import time
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Query
+from fastapi import APIRouter, Body, Header, HTTPException, Query
 
 from .config import settings
+from .notifier import notify_event
 from .db import add_repair
 from .twin_engine import docker_client
 
@@ -671,3 +672,29 @@ async def node1_storage(
     _STORAGE_CACHE["ts"] = time.monotonic()
     _STORAGE_CACHE["data"] = data
     return {**data, "cached": False}
+
+
+@router.post("/api/notify")
+async def post_notify(
+    payload: dict[str, Any] = Body(default={}),
+    x_corp_token: str = Header(default=""),
+) -> dict[str, Any]:
+    _require_node_token(x_corp_token)
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Payload JSON inválido")
+    result = await asyncio.to_thread(
+        notify_event,
+        template=payload.get("template"),
+        context=payload.get("context") if isinstance(payload.get("context"), dict) else None,
+        title=payload.get("title"),
+        message=payload.get("message"),
+        priority=payload.get("priority"),
+        tags=payload.get("tags") if isinstance(payload.get("tags"), list) else None,
+        click=payload.get("click"),
+        actions=payload.get("actions") if isinstance(payload.get("actions"), list) else None,
+        dedup_key=payload.get("dedup_key"),
+        state=payload.get("state"),
+        cooldown_sec=payload.get("cooldown_sec"),
+        force=bool(payload.get("force", False)),
+    )
+    return result

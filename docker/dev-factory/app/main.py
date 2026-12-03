@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from .notifier import notify_ticket_merged
 from .config import (
     CORP_INTERNAL_TOKEN,
     DEV_FACTORY_DEFAULT_MODEL,
@@ -702,6 +703,12 @@ async def merge_ticket(ticket_id: int) -> dict[str, Any]:
             (now, ticket_id),
         )
         updated = get_ticket(conn, ticket_id)
+
+    await notify_ticket_merged(
+        project_slug=ticket["project_slug"],
+        ticket_id=ticket_id,
+        title=ticket["title"],
+    )
 
     return {
         "ticket": updated,

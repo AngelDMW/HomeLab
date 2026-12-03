@@ -11,11 +11,177 @@ from .twin_engine import collect_twin
 from .probes import run_all_probes
 from .ai_brain import analyze, diagnose, answer_question
 from .healer import try_tier1, request_tier2, verify_sig, approve_pending, ignore_pending
+from .notifier import notify_event
 from .corp_api import router as corp_router
 from .node_gateway import router as node_gateway_router
 from .twin_engine import send_wol, get_node2_mac
 
 STATE = {'twin': None, 'probes': None, 'anomalies': [], 'last_cycle': None, 'last_audit': None}
+
+_PROBE_HEALTH_STATE = {"status": None, "failed": []}
+
+_NAMED_PROBES = (
+    "threadfin", "pihole", "unbound_dnssec", "crowdsec_ips",
+    "nextcloud", "immich", "jellyfin", "axiom",
+    "node2_portainer", "node2_immich_ml", "node2_ai_corp",
+    "node2_dev_factory", "node2_metrics", "nfs_node2_storage",
+)
+
+
+def _evaluate_probes_health(probes: dict) -> tuple[int, int, list[str], str]:
+    failed: list[str] = []
+    details: list[str] = []
+    total = len(_NAMED_PROBES) + 2  # + containers_logs + disk = 16
+    for key in _NAMED_PROBES:
+        item = probes.get(key) or {}
+        is_ok = item.get("ok") is True or item.get("status") == "ok"
+        if not is_ok:
+            label = str(item.get("name") or key)
+            failed.append(label)
+            err = item.get("error") or item.get("status") or "error"
+            details.append(f"{label}: {err}")
+    clogs = probes.get("containers_logs") or {}
+    issues = clogs.get("issues") or []
+    if issues:
+        comps = [str(i.get("component") or "docker") for i in issues[:3]]
+        failed.append(f"Contenedores ({', '.join(comps)})")
+        details.append(f"Issues en {', '.join(comps)}")
+    disk = probes.get("disk") or {}
+    if disk.get("error") or disk.get("ok") is False:
+        failed.append("Disco Nodo 1")
+        details.append(str(disk.get("error") or "alerta disco"))
+    ok_count = max(0, total - len(failed))
+    return ok_count, total, failed, " · ".join(details[:3])
+
+
+def _notify_health_and_disks(probes: dict, twin: dict) -> None:
+    ok_count, total_count, failed, detail_str = _evaluate_probes_health(probes)
+    prev_status = _PROBE_HEALTH_STATE["status"]
+    prev_failed = list(_PROBE_HEALTH_STATE["failed"])
+    curr_status = "ok" if not failed else "degraded"
+
+    if prev_status is None:
+        _PROBE_HEALTH_STATE["status"] = curr_status
+        _PROBE_HEALTH_STATE["failed"] = failed
+        notify_event(
+            template="startup",
+            context={"node": "Nodo 1", "ok_count": ok_count, "total_count": total_count},
+            dedup_key="sentinel:startup",
+            state="boot",
+        )
+    elif prev_status != curr_status:
+        _PROBE_HEALTH_STATE["status"] = curr_status
+        _PROBE_HEALTH_STATE["failed"] = failed
+        if curr_status == "degraded":
+            notify_event(
+                template="probe_alert",
+                context={
+                    "affected": failed,
+                    "ok_count": ok_count,
+                    "total_count": total_count,
+                    "detail": detail_str or "Anomalía detectada",
+                },
+                dedup_key="probes:health",
+                state="degraded",
+            )
+        else:
+            notify_event(
+                template="probe_recovered",
+                context={
+                    "ok_count": ok_count,
+                    "total_count": total_count,
+                    "recovered": ", ".join(prev_failed[:4]) or "Sondas L7",
+                },
+                dedup_key="probes:health",
+                state="ok",
+            )
+
+    # Alertas de disco Nodo 1 y Nodo 2 (> 85% P3, > 92% P5)
+    nodes = twin.get("nodes") or {}
+    host_ssd = (nodes.get("host") or {}).get("ssd") or {}
+    n1_pct = host_ssd.get("used_pct")
+    if n1_pct is not None and float(n1_pct) > 85:
+        n1_state = "crit" if float(n1_pct) > 92 else "warn"
+        notify_event(
+            template="disk_alert",
+            context={
+                "node_label": "Nodo 1",
+                "mount": host_ssd.get("mount") or "/dev/sda1 (/)",
+                "used_pct": float(n1_pct),
+                "free_gb": host_ssd.get("free_gb", "?"),
+            },
+            priority=5 if n1_state == "crit" else 3,
+            dedup_key="disk:node1",
+            state=n1_state,
+        )
+
+    n2_st = (nodes.get("node2") or {}).get("storage") or {}
+    n2_pct = n2_st.get("used_pct")
+    if n2_pct is not None and float(n2_pct) > 85:
+        n2_state = "crit" if float(n2_pct) > 92 else "warn"
+        notify_event(
+            template="disk_alert",
+            context={
+                "node_label": "Nodo 2",
+                "mount": n2_st.get("path") or "/mnt/storage",
+                "used_pct": float(n2_pct),
+                "free_gb": n2_st.get("free_gb", "?"),
+            },
+            priority=5 if n2_state == "crit" else 3,
+            dedup_key="disk:node2",
+            state=n2_state,
+        )
+
+
+def _count_pending_tickets() -> str:
+    import httpx
+    url = f"http://{settings.node2_host}:8007/api/tickets"
+    headers = {}
+    if settings.corp_internal_token:
+        headers["X-Corp-Token"] = settings.corp_internal_token
+    try:
+        with httpx.Client(timeout=5.0) as client:
+            r = client.get(url, headers=headers)
+        if r.status_code != 200:
+            return "—"
+        data = r.json()
+        tickets = data.get("tickets") if isinstance(data, dict) else data
+        if not isinstance(tickets, list):
+            return "—"
+        pending = sum(1 for t in tickets if str(t.get("status") or "").lower() in ("backlog", "queued", "running", "pr_ready"))
+        return str(pending)
+    except Exception:
+        return "—"
+
+
+async def scheduled_daily_summary():
+    try:
+        probes = STATE.get("probes") or kv_get("last_probes") or {}
+        twin = STATE.get("twin") or kv_get("last_twin") or {}
+        ok_count, total_count, _, _ = _evaluate_probes_health(probes)
+        nodes = twin.get("nodes") or {}
+        host = nodes.get("host") or {}
+        node2 = nodes.get("node2") or {}
+        pending = await asyncio.to_thread(_count_pending_tickets)
+        await asyncio.to_thread(
+            notify_event,
+            template="daily_summary",
+            context={
+                "ok_count": ok_count,
+                "total_count": total_count,
+                "node1_free_gb": (host.get("ssd") or {}).get("free_gb", "—"),
+                "node1_ram_pct": (host.get("ram") or {}).get("used_pct", "—"),
+                "node2_free_gb": (node2.get("storage") or {}).get("free_gb", "—"),
+                "node2_ram_pct": (node2.get("ram") or {}).get("used_pct", "—"),
+                "pending_tickets": pending,
+            },
+            priority=2,
+            dedup_key="sentinel:daily_summary",
+            force=True,
+        )
+    except Exception:
+        traceback.print_exc()
+
 _scheduler = None
 _lock = asyncio.Lock()
 
@@ -80,6 +246,10 @@ async def process_cycle(manual=False):
         STATE['handled'] = handled
         STATE['last_cycle'] = time.time()
         kv_set('last_state_summary', {'ts': STATE['last_cycle'], 'anomaly_count': len(anomalies)})
+        try:
+            await asyncio.to_thread(_notify_health_and_disks, probes, twin)
+        except Exception:
+            traceback.print_exc()
         return {'ts': STATE['last_cycle'], 'twin': twin, 'probes': probes, 'anomalies': anomalies, 'handled': handled}
 
 async def scheduled_cycle():
@@ -99,6 +269,7 @@ async def lifespan(app: FastAPI):
     asyncio.create_task(_initial())
     _scheduler = AsyncIOScheduler(timezone=settings.tz)
     _scheduler.add_job(scheduled_cycle, 'interval', seconds=30, id='cycle30', max_instances=1, coalesce=True)
+    _scheduler.add_job(scheduled_daily_summary, 'cron', hour=8, minute=0, id='daily_summary_0800', max_instances=1, coalesce=True)
     _scheduler.start()
     yield
     try:

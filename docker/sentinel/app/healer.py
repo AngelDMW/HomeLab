@@ -140,28 +140,7 @@ def try_tier1(component, action, params, diagnosis=None):
     rid = add_repair(component, action, 1, status, {'detail': detail, 'params': params}, diagnosis)
     return {'status': status, 'detail': detail, 'repair_id': rid}
 
-def send_ntfy(title, message, actions=None, tags=None, priority=4):
-    if not settings.ntfy_topic:
-        return False, 'NTFY_TOPIC not configured'
-    url = f"{settings.ntfy_server}/{settings.ntfy_topic}"
-    headers = {'Title': title.encode('utf-8') if isinstance(title,str) else title,
-               'Priority': str(priority)}
-    if tags:
-        headers['Tags'] = ','.join(tags)
-    # ntfy Actions header format
-    if actions:
-        # list of dicts {action,label,url,clear}
-        parts = []
-        for a in actions:
-            # http, Label, URL, method=POST, clear=true
-            parts.append(f"http, {a['label']}, {a['url']}, method=GET, clear=true")
-        headers['Actions'] = '; '.join(parts)
-    try:
-        with httpx.Client(timeout=10.0) as c:
-            r = c.post(url, content=message.encode('utf-8'), headers={k:(v if isinstance(v,str) else v) for k,v in headers.items()})
-        return r.status_code < 300, f'status {r.status_code}'
-    except Exception as e:
-        return False, str(e)
+from .notifier import send_ntfy  # noqa: E402
 
 def request_tier2(component, action, params, diagnosis):
     # dedupe: cooldown 30 min por (servicio, tipo_anomalia) mientras pendiente o ignorada

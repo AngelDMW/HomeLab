@@ -11,12 +11,16 @@ class Settings:
     host: str = _get('SENTINEL_HOST', '0.0.0.0')
     db_path: str = _get('SENTINEL_DB', '/app/data/sentinel.db')
     public_url: str = _get('SENTINEL_PUBLIC_URL', 'http://192.168.1.3:9090').rstrip('/')
+    axiom_public_url: str = _get('AXIOM_PUBLIC_URL', 'http://192.168.1.3:8888').rstrip('/')
     tz: str = _get('SENTINEL_TZ', 'America/Santo_Domingo')
     llm_provider: str = _get('SENTINEL_LLM_PROVIDER', '').strip().lower()
     api_key: str = _get('SENTINEL_API_KEY', '').strip()
     llm_model: str = _get('SENTINEL_LLM_MODEL', '').strip()
     ntfy_topic: str = _get('NTFY_TOPIC', '').strip()
-    ntfy_server: str = _get('NTFY_SERVER', 'https://ntfy.sh').rstrip('/')
+    ntfy_url: str = (_get('NTFY_URL') or _get('NTFY_SERVER', 'https://ntfy.sh')).strip().rstrip('/')
+    ntfy_server: str = (_get('NTFY_URL') or _get('NTFY_SERVER', 'https://ntfy.sh')).strip().rstrip('/')
+    ntfy_token: str = _get('NTFY_TOKEN', '').strip()
+    ntfy_dedup_cooldown_sec: int = int(_get('NTFY_DEDUP_COOLDOWN_SEC', str(45 * 60)))
     action_secret: str = _get('SENTINEL_ACTION_SECRET', 'change-me')
     # Token compartido únicamente con corp-tools-api (Nodo 2) para las acciones
     # operativas seguras de HomeLab Corp. Nunca se versiona ni se expone en la UI.

@@ -7,6 +7,7 @@ DB_PATH = DATA_DIR / "dev_ledger.sqlite3"
 GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 CORP_INTERNAL_TOKEN = os.getenv("CORP_INTERNAL_TOKEN", "").strip()
+SENTINEL_URL = os.getenv("SENTINEL_URL", "http://192.168.1.3:9090").strip().rstrip("/")
 DEV_FACTORY_DEFAULT_MODEL = os.getenv("DEV_FACTORY_DEFAULT_MODEL", "google/gemini-2.5-flash").strip()
 
 TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "").strip()

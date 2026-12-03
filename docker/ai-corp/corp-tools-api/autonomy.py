@@ -251,6 +251,35 @@ def _telegram(text: str) -> bool:
         return False
 
 
+def _notify_sentinel(
+    template: str,
+    context: dict,
+    *,
+    priority: int = 3,
+    dedup_key: str | None = None,
+    state: str | None = None,
+) -> bool:
+    token = os.getenv("CORP_INTERNAL_TOKEN", "").strip() or SENTINEL_CORP_TOKEN
+    if not SENTINEL or not token:
+        return False
+    try:
+        with httpx.Client(timeout=6.0) as client:
+            resp = client.post(
+                f"{SENTINEL}/api/notify",
+                headers={"X-Corp-Token": token},
+                json={
+                    "template": template,
+                    "context": context,
+                    "priority": priority,
+                    "dedup_key": dedup_key,
+                    "state": state,
+                },
+            )
+        return resp.status_code < 300
+    except Exception:
+        return False
+
+
 def _alert_director(message: str) -> dict:
     """Alerta al Director: Telegram + webhook n8n + asiento en el ledger."""
     telegram_ok = _telegram(message)
@@ -519,6 +548,7 @@ async def tools_backup(body: dict, x_corp_token: str = Header(default="")) -> di
                        [{"level": "CRIT", "text": str(result)[:800]}],
                        severity="CRIT", directive="Respaldo 3-2-1")
         _alert_director(f"🚨 Falló el respaldo crítico 3-2-1: {str(result)[:600]}")
+        _notify_sentinel("backup_failed", {"name": "3-2-1", "error": str(result)[:160]}, priority=4, dedup_key="corp:backup", state="failed")
         return {"ok": False, "error": result}
 
     detail = result.get("detail") or {}
@@ -617,6 +647,25 @@ async def tools_backup(body: dict, x_corp_token: str = Header(default="")) -> di
                    severity="OK" if ok else "CRIT", directive="Respaldo nocturno 3-2-1")
     if not ok:
         _alert_director(f"🚨 Respaldo {name} incompleto. Faltan: {', '.join(missing)}")
+        _notify_sentinel(
+            "backup_failed",
+            {"name": name, "error": f"Faltan: {', '.join(missing)}"},
+            priority=4,
+            dedup_key="corp:backup",
+            state="failed",
+        )
+    else:
+        _notify_sentinel(
+            "backup_ok",
+            {
+                "name": name,
+                "size_mb": round(bytes_total / (1024 * 1024), 1),
+                "artifacts": len(files),
+            },
+            priority=2,
+            dedup_key="corp:backup",
+            state="ok",
+        )
     return {"ok": ok, "name": name, "path": destination, "files": files,
             "bytes_total": bytes_total, "missing": missing, "retention_removed": removed}
 

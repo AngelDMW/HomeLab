@@ -275,6 +275,8 @@ async def get_overview(*, force_refresh: bool = False) -> dict[str, Any]:
     host = _as_dict(nodes_raw.get("host"))
     node2 = _as_dict(nodes_raw.get("node2"))
     node2_metrics = _as_dict(node2.get("metrics"))
+    node3 = _as_dict(nodes_raw.get("node3"))
+    node4 = _as_dict(nodes_raw.get("node4"))
     docker_containers = _as_list(_as_dict(twin.get("docker")).get("containers"))
     probes = _as_dict(s_data.get("probes"))
     anomalies_raw = _as_list(s_data.get("anomalies"))
@@ -335,6 +337,58 @@ async def get_overview(*, force_refresh: bool = False) -> dict[str, Any]:
             "total_gb": n2_storage.get("total_gb"),
             "free_gb": n2_storage.get("free_gb"),
             "used_pct": n2_storage.get("used_pct"),
+        },
+    }
+
+    # --- Nodo 3 (homelab-node3 · Oracle Cloud ARM64) ---
+    node3_ram = _as_dict(node3.get("ram"))
+    node3_disk = _as_dict(node3.get("disk"))
+    node3_summary = {
+        "name": node3.get("name") or "homelab-node3 (Nodo 3)",
+        "ip": node3.get("ip") or "100.90.122.124",
+        "up": bool(node3.get("up")),
+        "online": bool(node3.get("up")),
+        "latency_ms": node3.get("latency_ms"),
+        "status": node3.get("status") or "unknown",
+        "portainer_ok": bool(node3.get("portainer_ok")),
+        "ram": {
+            "used_mb": node3_ram.get("used_mb"),
+            "total_mb": node3_ram.get("total_mb"),
+            "available_mb": node3_ram.get("available_mb"),
+            "used_pct": node3_ram.get("used_pct"),
+        },
+        "disk": {
+            "path": node3_disk.get("path") or "/",
+            "used_gb": node3_disk.get("used_gb"),
+            "total_gb": node3_disk.get("total_gb"),
+            "free_gb": node3_disk.get("free_gb"),
+            "used_pct": node3_disk.get("used_pct"),
+        },
+    }
+
+    # --- Nodo 4 (homelab-node4 · OCI-Micro) ---
+    node4_ram = _as_dict(node4.get("ram"))
+    node4_disk = _as_dict(node4.get("disk"))
+    node4_summary = {
+        "name": node4.get("name") or "homelab-node4 (Nodo 4)",
+        "ip": node4.get("ip") or "100.72.143.97",
+        "up": bool(node4.get("up")),
+        "online": bool(node4.get("up")),
+        "latency_ms": node4.get("latency_ms"),
+        "status": node4.get("status") or "unknown",
+        "portainer_ok": bool(node4.get("portainer_ok")),
+        "ram": {
+            "used_mb": node4_ram.get("used_mb"),
+            "total_mb": node4_ram.get("total_mb"),
+            "available_mb": node4_ram.get("available_mb"),
+            "used_pct": node4_ram.get("used_pct"),
+        },
+        "disk": {
+            "path": node4_disk.get("path") or "/",
+            "used_gb": node4_disk.get("used_gb"),
+            "total_gb": node4_disk.get("total_gb"),
+            "free_gb": node4_disk.get("free_gb"),
+            "used_pct": node4_disk.get("used_pct"),
         },
     }
 

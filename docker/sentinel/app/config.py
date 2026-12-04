@@ -42,5 +42,9 @@ class Settings:
     node3_host: str = _get('NODE3_TAILSCALE_IP', '100.90.122.124')
     node3_name: str = _get('NODE3_NAME', 'homelab-node3')
     node3_portainer_url: str = _get('NODE3_PORTAINER_URL', '').strip() or f"https://{_get('NODE3_TAILSCALE_IP', '100.90.122.124')}:9001"
+    # Node 4 (Oracle Cloud x86_64 Micro via Tailscale)
+    node4_host: str = _get('NODE4_TAILSCALE_IP', '100.72.143.97')
+    node4_name: str = _get('NODE4_NAME', 'homelab-node4')
+    node4_portainer_url: str = _get('NODE4_PORTAINER_URL', '').strip() or f"https://{_get('NODE4_TAILSCALE_IP', '100.72.143.97')}:9001"
 
 settings = Settings()

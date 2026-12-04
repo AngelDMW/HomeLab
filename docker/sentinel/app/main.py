@@ -24,14 +24,14 @@ _NAMED_PROBES = (
     "threadfin", "pihole", "unbound_dnssec", "crowdsec_ips",
     "nextcloud", "immich", "jellyfin", "axiom",
     "node2_portainer", "node2_immich_ml", "node2_ai_corp",
-    "node2_dev_factory", "node2_metrics", "node3_portainer", "nfs_node2_storage",
+    "node2_dev_factory", "node2_metrics", "node3_portainer", "node4_portainer", "nfs_node2_storage",
 )
 
 
 def _evaluate_probes_health(probes: dict) -> tuple[int, int, list[str], str]:
     failed: list[str] = []
     details: list[str] = []
-    total = len(_NAMED_PROBES) + 2  # + containers_logs + disk = 16
+    total = len(_NAMED_PROBES) + 2  # + containers_logs + disk = 18
     for key in _NAMED_PROBES:
         item = probes.get(key) or {}
         is_ok = item.get("ok") is True or item.get("status") == "ok"

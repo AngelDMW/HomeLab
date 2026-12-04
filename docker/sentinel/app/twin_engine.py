@@ -496,6 +496,32 @@ def collect_twin():
         'containers_active': None,
     }
 
+    node4_ip = getattr(settings, 'node4_host', '100.72.143.97')
+    node4_url = getattr(settings, 'node4_portainer_url', f'https://{node4_ip}:9001').rstrip('/')
+    node4_ping = ping_host(node4_ip, timeout=2.0)
+    node4_port = _probe_portainer_tls(node4_url, timeout=4.0)
+    node4_up = bool(node4_ping.get('up') or node4_port.get('ok'))
+    node4_lat = node4_ping.get('latency_ms') if node4_ping.get('latency_ms') is not None else node4_port.get('latency_ms')
+    node4_status = 'offline' if not node4_up else ('ok' if node4_port.get('ok') else 'degraded')
+    node4 = {
+        'id': 'node4',
+        'hostname': getattr(settings, 'node4_name', 'homelab-node4'),
+        'name': 'homelab-node4 (Nodo 4)',
+        'ip': node4_ip,
+        'role': 'Cloud · Oracle x86_64 Micro',
+        'location': 'OCI Cloud · Ashburn AD-1',
+        'specs': 'VM.Standard.E2.1.Micro · 1/8 OCPU · 1 GB RAM + 2 GB Swap · ~47 GB disco · Docker + Portainer Agent :9001',
+        'status': node4_status,
+        'up': node4_up,
+        'latency_ms': node4_lat,
+        'portainer_ok': bool(node4_port.get('ok')),
+        'portainer_status_code': node4_port.get('status_code'),
+        'cpu': {'cores': 1, 'arch': 'amd64'},
+        'ram': {'total_mb': 952, 'used_mb': None, 'used_pct': None},
+        'disk': {'total_gb': 47.0, 'free_gb': None, 'used_pct': None},
+        'containers_active': None,
+    }
+
     nodes = {
         'gateway_zte': {'name': 'Gateway ZTE F6201B', 'ip': '192.168.1.1', **ping_host('192.168.1.1')},
         'ap_nexxt': {'name': 'AP Nexxt Amp300', 'ip': '192.168.1.254', **ping_host('192.168.1.254')},
@@ -503,6 +529,7 @@ def collect_twin():
         'node1': node1,
         'node2': node2,
         'node3': node3,
+        'node4': node4,
         'tcl_tv': {'name': 'TCL Android TV 12', 'ip': '192.168.1.8', **ping_host('192.168.1.8')},
     }
     resources = collect_docker_resources()

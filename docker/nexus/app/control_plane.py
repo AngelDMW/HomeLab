@@ -516,6 +516,8 @@ async def get_overview(*, force_refresh: bool = False) -> dict[str, Any]:
         "nodes": {
             "node1": node1_summary,
             "node2": node2_summary,
+            "node3": node3_summary,
+            "node4": node4_summary,
             "nfs": nfs_summary,
         },
         "security": security_summary,

@@ -595,6 +595,26 @@
         setDot(dfDot, prs > 0 ? 'warn' : 'ok');
       }
     }
+
+    // 7) Nodo 4 (homelab-node4 · OCI Micro · Cloud)
+    const n4 = ov.nodes?.node4 || {};
+    const n4Ram = n4.ram || {};
+    const n4Disk = n4.disk || {};
+    const n4RamPct = typeof n4Ram.used_pct === 'number' ? Math.round(n4Ram.used_pct) : null;
+    const n4DiskPct = typeof n4Disk.used_pct === 'number' ? Math.round(n4Disk.used_pct) : null;
+    const n4Val = $('#pulse-node4-val');
+    if (n4Val) {
+      n4Val.textContent = (n4RamPct !== null || n4DiskPct !== null)
+        ? `${n4RamPct ?? '—'}% / ${n4DiskPct ?? '—'}%`
+        : (n4.up ? 'ON' : 'OFF');
+    }
+    const n4Sub = $('#pulse-node4-sub');
+    if (n4Sub) {
+      n4Sub.textContent = n4.up
+        ? `CPU · RAM · Disco${typeof n4.latency_ms === 'number' ? ` · ${n4.latency_ms} ms` : ''}`
+        : 'Sin respuesta';
+    }
+    setDot($('#pulse-node4-dot'), !n4.up ? 'bad' : (n4.status === 'degraded' ? 'warn' : 'ok'));
   }
   window.nexusRefreshOverview = loadOverview;
 
@@ -683,6 +703,23 @@
 
   $('#pulse-dev-factory')?.addEventListener('click', () => {
     switchTab('dev');
+  });
+
+  $('#pulse-node4')?.addEventListener('click', () => {
+    const n4 = state.overview?.nodes?.node4 || {};
+    const ram = n4.ram || {};
+    const disk = n4.disk || {};
+    const ramPct = typeof ram.used_pct === 'number' ? Math.round(ram.used_pct) : '—';
+    const diskPct = typeof disk.used_pct === 'number' ? Math.round(disk.used_pct) : '—';
+    openModal('Nodo 4 · OCI Micro', `
+      <div class="detail-grid">
+        <div class="detail-box"><span>Nombre</span><strong class="mono">${esc(n4.name || 'homelab-node4')}</strong></div>
+        <div class="detail-box"><span>IP / Estado</span><strong class="mono">${n4.ip || '—'} · ${n4.status || 'unknown'}</strong></div>
+        <div class="detail-box"><span>RAM</span><strong class="mono">${ram.used_mb ?? '—'} / ${ram.total_mb ?? '—'} MB (${ramPct}%)</strong></div>
+        <div class="detail-box"><span>Disco</span><strong class="mono">${disk.used_gb ?? '—'} / ${disk.total_gb ?? '—'} GB (${diskPct}%)</strong></div>
+        <div class="detail-box"><span>Latencia sonda Sentinel</span><strong class="mono">${typeof n4.latency_ms === 'number' ? `${n4.latency_ms} ms` : '—'}</strong></div>
+      </div>
+    `);
   });
 
   /* ---------------- VISTA 1: Cuadrícula de Servicios ---------------- */

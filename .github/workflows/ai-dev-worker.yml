@@ -136,7 +136,9 @@ jobs:
       - name: Implement and verify (strict CI, no auto-deploy, up to 3 attempts)
         run: |
           set -euo pipefail
-          if [[ "${MODEL_ID}" == google/* ]]; then
+          if [[ "${MODEL_ID}" == opencode/* ]]; then
+            echo "Using OpenCode Zen free provider (no API key required)."
+          elif [[ "${MODEL_ID}" == google/* ]]; then
             if [ -z "${GEMINI_API_KEY:-}" ]; then
               echo "ERROR: GEMINI_API_KEY secret is not configured in this repository." >&2
               exit 1
@@ -154,7 +156,9 @@ jobs:
           JSON
           export OPENCODE_CONFIG=/tmp/opencode.json
 
-          if [[ "${MODEL_ID}" == google/* ]] && [ -n "${GEMINI_API_KEY:-}" ]; then
+          if [[ "${MODEL_ID}" == opencode/* ]]; then
+            FULL_MODEL="${MODEL_ID}"
+          elif [[ "${MODEL_ID}" == google/* ]] && [ -n "${GEMINI_API_KEY:-}" ]; then
             FULL_MODEL="${MODEL_ID}"
           else
             FULL_MODEL="openrouter/${MODEL_ID}"
@@ -298,7 +302,30 @@ jobs:
               fi
             } > "$PROMPT_FILE"
 
-            opencode run --model "$FULL_MODEL" "$(cat "$PROMPT_FILE")" || true
+            CANDIDATES=("$FULL_MODEL" "opencode/deepseek-v4.1-flash-free" "opencode/nemotron-3.5-super-vl-free" "opencode/mimo-v2.6-flash-free")
+            if [ -n "${GEMINI_API_KEY:-}" ]; then
+              CANDIDATES+=("google/gemini-flash-lite-latest")
+            fi
+            if [ -n "${OPENROUTER_API_KEY:-}" ]; then
+              CANDIDATES+=("openrouter/openrouter/free")
+            fi
+            SEEN_MODELS=""
+            for CAND in "${CANDIDATES[@]}"; do
+              case " $SEEN_MODELS " in *" $CAND "*) continue ;; esac
+              SEEN_MODELS="$SEEN_MODELS $CAND"
+              echo "--- Running OpenCode with model: $CAND ---"
+              OPENCODE_LOG="/tmp/opencode_run.log"
+              opencode run --model "$CAND" "$(cat "$PROMPT_FILE")" 2>&1 | tee "$OPENCODE_LOG" || true
+              if grep -qiE "Rate limit exceeded|Quota exceeded|429|ProviderModelNotFoundError|UnknownError|UNAUTHENTICATED" "$OPENCODE_LOG"; then
+                echo "Model $CAND hit a provider/quota error. Trying next fallback model..."
+                continue
+              fi
+              if [ -n "$(git status --porcelain)" ]; then
+                echo "Model $CAND produced file changes."
+                break
+              fi
+              echo "Model $CAND produced no file changes. Trying next fallback model..."
+            done
 
             # Guard: never allow workflow or secret modifications
             git checkout -- .github/workflows/ 2>/dev/null || true

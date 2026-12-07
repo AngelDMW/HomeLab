@@ -56,6 +56,8 @@ jobs:
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       TICKET_ID: ${{ inputs.ticket_id }}
       ISSUE_NUMBER: ${{ inputs.issue_number }}
       BRANCH_NAME: ${{ inputs.branch_name }}
@@ -134,7 +136,12 @@ jobs:
       - name: Implement and verify (strict CI, no auto-deploy, up to 3 attempts)
         run: |
           set -euo pipefail
-          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+          if [[ "${MODEL_ID}" == google/* ]]; then
+            if [ -z "${GEMINI_API_KEY:-}" ]; then
+              echo "ERROR: GEMINI_API_KEY secret is not configured in this repository." >&2
+              exit 1
+            fi
+          elif [ -z "${OPENROUTER_API_KEY:-}" ]; then
             echo "ERROR: OPENROUTER_API_KEY secret is not configured in this repository." >&2
             exit 1
           fi
@@ -147,7 +154,11 @@ jobs:
           JSON
           export OPENCODE_CONFIG=/tmp/opencode.json
 
-          FULL_MODEL="openrouter/${MODEL_ID}"
+          if [[ "${MODEL_ID}" == google/* ]] && [ -n "${GEMINI_API_KEY:-}" ]; then
+            FULL_MODEL="${MODEL_ID}"
+          else
+            FULL_MODEL="openrouter/${MODEL_ID}"
+          fi
           echo "Using OpenCode model: $FULL_MODEL"
 
           run_verify_nexus() {

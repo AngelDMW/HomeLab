@@ -15,10 +15,15 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .notifier import notify_ticket_merged
+from .notifier import (
+    notify_ticket_merged,
+    notify_sentinel,
+    send_telegram_message,
+)
 from .config import (
     CORP_INTERNAL_TOKEN,
     DEV_FACTORY_DEFAULT_MODEL,
+    DEV_FACTORY_WEBHOOK_SECRET,
     SSE_POLL_INTERVAL_SEC,
 )
 from .db import (
@@ -73,6 +78,14 @@ def require_corp_token(x_corp_token: str | None = Header(default=None, alias="X-
         raise HTTPException(status_code=500, detail="CORP_INTERNAL_TOKEN not configured")
     if not x_corp_token or not secrets.compare_digest(x_corp_token.strip(), CORP_INTERNAL_TOKEN):
         raise HTTPException(status_code=401, detail="Invalid or missing X-Corp-Token")
+
+
+def require_webhook_secret(x_dev_factory_secret: str | None = Header(default=None, alias="X-DevFactory-Secret")) -> None:
+    expected = DEV_FACTORY_WEBHOOK_SECRET.strip()
+    if not expected:
+        raise HTTPException(status_code=500, detail="DEV_FACTORY_WEBHOOK_SECRET not configured")
+    if not x_dev_factory_secret or not secrets.compare_digest(x_dev_factory_secret.strip(), expected):
+        raise HTTPException(status_code=401, detail="Invalid or missing X-DevFactory-Secret")
 
 
 # ---------- Pydantic Schemas ----------
@@ -144,6 +157,17 @@ class FeedbackRequest(BaseModel):
 
 class KillSwitchRequest(BaseModel):
     enabled: bool | None = None
+
+
+RUN_STAGES = ("cloning", "planning", "coding", "testing", "pr_opened", "failed")
+
+
+class StageReport(BaseModel):
+    stage: Literal["cloning", "planning", "coding", "testing", "pr_opened", "failed"]
+    message: str | None = Field(default=None, max_length=2000)
+    pr_url: str | None = Field(default=None, max_length=500)
+    commit_sha: str | None = Field(default=None, max_length=64)
+    ts: str | None = Field(default=None, max_length=64)
 
 
 # ---------- Helpers ----------
@@ -715,6 +739,325 @@ async def merge_ticket(ticket_id: int) -> dict[str, Any]:
         "merge": merge_res,
         "branch_deleted": branch_deleted,
     }
+
+
+# ---------- Runs — Live Stage Progress ----------
+
+
+_run_event_queues: dict[int, asyncio.Queue] = {}
+_run_telegram_msg_ids: dict[int, tuple[int, int]] = {}  # run_id -> (chat_id, msg_id)
+
+
+async def _emit_run_event(run_id: int, event_name: str, data: dict[str, Any]) -> None:
+    q = _run_event_queues.get(run_id)
+    if q:
+        try:
+            q.put_nowait((event_name, data))
+        except asyncio.QueueFull:
+            pass
+
+
+def _get_run_or_404(run_id: int) -> dict[str, Any]:
+    with db_session() as conn:
+        run = get_run(conn, run_id)
+    if not run:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return run
+
+
+@app.get("/runs/{run_id}", dependencies=[Depends(require_webhook_secret)])
+async def get_run_info(run_id: int) -> dict[str, Any]:
+    run = _get_run_or_404(run_id)
+    return {"run": run}
+
+
+@app.post("/runs/{run_id}/stage", dependencies=[Depends(require_webhook_secret)])
+async def report_stage(run_id: int, payload: StageReport) -> dict[str, Any]:
+    run = _get_run_or_404(run_id)
+
+    stage_event = {
+        "stage": payload.stage,
+        "message": payload.message,
+        "pr_url": payload.pr_url,
+        "commit_sha": payload.commit_sha,
+        "ts": payload.ts or utc_now_iso(),
+    }
+
+    with db_session() as conn:
+        history = run.get("stage_history") or []
+        if not isinstance(history, list):
+            history = []
+        history.append(stage_event)
+
+        conn.execute(
+            "UPDATE runs SET stage_history = ? WHERE id = ?",
+            (json.dumps(history), run_id),
+        )
+        updated_run = get_run(conn, run_id)
+
+    await _emit_run_event(run_id, "stage", stage_event)
+
+    # Update ticket status based on stage
+    if payload.stage == "failed":
+        with db_session() as conn:
+            conn.execute(
+                "UPDATE tickets SET status = 'failed', last_error = ?, updated_at = ? WHERE id = ?",
+                (payload.message or "Run failed", utc_now_iso(), updated_run.get("ticket_id") if updated_run else 0),
+            )
+
+    # Send/edit Telegram status message
+    if TELEGRAM_TOKEN and CORP_TELEGRAM_CHAT_ID:
+        await _update_telegram_run_status(run_id, updated_run)
+
+    return {"ok": True, "run": updated_run}
+
+
+@app.get("/runs/{run_id}/events", dependencies=[Depends(require_webhook_secret)])
+async def stream_run_events(run_id: int) -> StreamingResponse:
+    _get_run_or_404(run_id)
+
+    q: asyncio.Queue = asyncio.Queue(maxsize=100)
+    _run_event_queues[run_id] = q
+
+    async def event_generator():
+        try:
+            # Initial snapshot
+            run = _get_run_or_404(run_id)
+            yield f"event: snapshot\ndata: {json.dumps({'run_id': run_id, 'run': run}, ensure_ascii=False)}\n\n"
+
+            while True:
+                try:
+                    event_name, data = await asyncio.wait_for(q.get(), timeout=30.0)
+                    yield f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+                except asyncio.TimeoutError:
+                    yield ": keepalive\n\n"
+        finally:
+            _run_event_queues.pop(run_id, None)
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _update_telegram_run_status(run_id: int, run: dict[str, Any] | None) -> bool:
+    if not TELEGRAM_TOKEN or not CORP_TELEGRAM_CHAT_ID or not run:
+        return False
+
+    history = run.get("stage_history") or []
+    if not history:
+        return False
+
+    latest = history[-1]
+    stage = latest.get("stage", "unknown")
+    message = latest.get("message") or ""
+    pr_url = latest.get("pr_url")
+
+    emoji_map = {
+        "cloning": "📥",
+        "planning": "📋",
+        "coding": "💻",
+        "testing": "🧪",
+        "pr_opened": "🔀",
+        "failed": "❌",
+    }
+    emoji = emoji_map.get(stage, "ℹ️")
+
+    ticket_id = run.get("ticket_id")
+    ticket_info = ""
+    if ticket_id:
+        with db_session() as conn:
+            ticket = get_ticket(conn, ticket_id)
+            if ticket:
+                ticket_info = f" T-#{ticket_id} {ticket.get('title', '')[:60]}"
+
+    lines = [
+        f"{emoji} <b>Run #{run_id}</b>{ticket_info}",
+        f"Stage: <code>{stage}</code>",
+    ]
+    if message:
+        lines.append(f"Msg: {html.escape(message[:300])}")
+    if pr_url:
+        lines.append(f"🔗 <a href=\"{html.escape(pr_url)}\">PR</a>")
+
+    text = "\n".join(lines)
+
+    chat_id = int(CORP_TELEGRAM_CHAT_ID)
+    msg_id = _run_telegram_msg_ids.get(run_id)
+
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            if msg_id:
+                url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/editMessageText"
+                payload = {
+                    "chat_id": chat_id,
+                    "message_id": msg_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                }
+                resp = await client.post(url, json=payload)
+                if resp.status_code != 200:
+                    # Try send new if edit fails
+                    msg_id = None
+                    _run_telegram_msg_ids.pop(run_id, None)
+            if msg_id is None:
+                url = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}/sendMessage"
+                payload = {
+                    "chat_id": chat_id,
+                    "text": text,
+                    "parse_mode": "HTML",
+                    "disable_web_page_preview": True,
+                }
+                resp = await client.post(url, json=payload)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    new_msg_id = data.get("result", {}).get("message_id")
+                    if new_msg_id:
+                        _run_telegram_msg_ids[run_id] = (chat_id, new_msg_id)
+                return True
+    except Exception as exc:
+        logger.warning("Telegram run status update failed for run %s: %s", run_id, exc)
+    return False
+
+
+@app.get("/repos/{repo}/context")
+async def get_repo_context(repo: str) -> dict[str, Any]:
+    """Returns a summarized file tree (depth 2-3) + key rule files for a repo."""
+    gh = GitHubClient()
+    cache_key = f"repo_context:{repo}"
+    cached = _repo_context_cache.get(cache_key)
+    if cached and time.time() - cached["ts"] < 300:  # 5 min TTL
+        return cached["data"]
+
+    try:
+        tree = await gh.get_repo_tree(repo)
+    except GitHubAPIError as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail=f"Repository '{repo}' not found")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    # Filter tree: max depth 3, ignore node_modules, .git, dist
+    filtered = []
+    for entry in tree:
+        path = entry.get("path", "")
+        if not path:
+            continue
+        if any(skip in path for skip in ("node_modules", ".git", "dist", "build", "__pycache__")):
+            continue
+        depth = path.count("/")
+        if depth > 2:  # max depth 2-3
+            continue
+        filtered.append({"path": path, "type": entry.get("type"), "size": entry.get("size")})
+
+    # Fetch AGENTS.md, DESIGN.md, README.md if present
+    rule_files = {}
+    for fname in ("AGENTS.md", "DESIGN.md", "README.md"):
+        content = await gh.get_file_content(repo, fname)
+        if content:
+            rule_files[fname] = content[:8000]  # truncate to 8KB
+
+    result = {
+        "repo": repo,
+        "tree": filtered[:200],  # cap at 200 entries
+        "rules": rule_files,
+    }
+
+    _repo_context_cache[cache_key] = {"ts": time.time(), "data": result}
+    return result
+
+
+@app.post("/runs/{run_id}/merge", dependencies=[Depends(require_webhook_secret)])
+async def merge_run(run_id: int) -> dict[str, Any]:
+    run = _get_run_or_404(run_id)
+    ticket_id = run.get("ticket_id")
+
+    with db_session() as conn:
+        ticket = get_ticket(conn, ticket_id)
+        if not ticket:
+            raise HTTPException(status_code=404, detail="Ticket not found")
+        if not ticket.get("pr_number"):
+            raise HTTPException(status_code=409, detail="Ticket has no open PR to merge")
+        if ticket["status"] == "merged":
+            raise HTTPException(status_code=409, detail="Ticket is already merged")
+        project = get_project(conn, ticket["project_slug"])
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+
+    gh = GitHubClient()
+
+    # Check PR status, conflicts, and checks
+    try:
+        pr = await gh.get_pull_request(project["repo_full_name"], ticket["pr_number"])
+    except GitHubAPIError as exc:
+        if exc.status_code == 404:
+            raise HTTPException(status_code=404, detail="PR not found")
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    if pr.get("state") != "open":
+        raise HTTPException(status_code=409, detail="PR is not open")
+
+    mergeable = pr.get("mergeable")
+    if mergeable is False:
+        raise HTTPException(status_code=409, detail="PR has conflicts and cannot be merged")
+
+    # Check status checks
+    try:
+        checks = await gh.get_combined_status(project["repo_full_name"], pr.get("head", {}).get("sha"))
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    state = checks.get("state")
+    if state != "success":
+        raise HTTPException(status_code=409, detail=f"Checks not passing (state: {state})")
+
+    # All good — perform squash merge
+    try:
+        merge_res = await gh.merge_pr_squash(
+            project["repo_full_name"],
+            ticket["pr_number"],
+            commit_title=f"feat(t-{ticket_id}): {ticket['title']} (#{ticket['pr_number']})",
+        )
+        branch_name = ticket.get("branch_name") or f"agent/t-{ticket_id}"
+        await gh.delete_branch(project["repo_full_name"], branch_name)
+    except GitHubAPIError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    now = utc_now_iso()
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE tickets SET status = 'merged', updated_at = ? WHERE id = ?",
+            (now, ticket_id),
+        )
+        conn.execute(
+            "UPDATE runs SET status = 'completed', conclusion = 'merged', finished_at = ? WHERE id = ?",
+            (now, run_id),
+        )
+        updated_run = get_run(conn, run_id)
+        updated_ticket = get_ticket(conn, ticket_id)
+
+    await notify_ticket_merged(
+        project_slug=ticket["project_slug"],
+        ticket_id=ticket_id,
+        title=ticket["title"],
+    )
+
+    await _emit_run_event(run_id, "merged", {"run_id": run_id, "ticket_id": ticket_id})
+
+    return {
+        "ok": True,
+        "run": updated_run,
+        "ticket": updated_ticket,
+        "merge": merge_res,
+    }
+
+
+# ---------- SSE & Stats ----------
 
 
 @app.post("/api/tickets/{ticket_id}/cancel", dependencies=[Depends(require_corp_token)])

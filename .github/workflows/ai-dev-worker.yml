@@ -51,7 +51,7 @@ concurrency:
 
 jobs:
   implement-and-verify:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, ARM64, node3]
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

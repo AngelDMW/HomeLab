@@ -52,7 +52,7 @@ concurrency:
 jobs:
   implement-and-verify:
     runs-on: [self-hosted, linux, ARM64, node3]
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}

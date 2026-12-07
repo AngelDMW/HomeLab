@@ -75,6 +75,14 @@ def _migrate_level_b(conn: sqlite3.Connection) -> None:
 
 
 
+def _migrate_run_stages(conn: sqlite3.Connection) -> None:
+    run_cols = _column_names(conn, "runs")
+    if "stage_history" not in run_cols:
+        conn.execute(
+            "ALTER TABLE runs ADD COLUMN stage_history TEXT"
+        )
+
+
 def _migrate_verify_scope_check(conn: sqlite3.Connection) -> None:
     row = conn.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='tickets'"
@@ -207,6 +215,7 @@ def init_db() -> None:
                 conclusion TEXT,
                 duration_sec REAL,
                 steps_json TEXT,
+                stage_history TEXT,
                 summary TEXT,
                 started_at TEXT,
                 finished_at TEXT
@@ -229,6 +238,7 @@ def init_db() -> None:
 
         # Idempotent schema migrations for existing SQLite databases
         _migrate_level_b(conn)
+        _migrate_run_stages(conn)
         _migrate_verify_scope_check(conn)
 
         # Idempotent seed of factory_settings
@@ -266,6 +276,11 @@ def row_to_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
             d["steps"] = json.loads(d["steps_json"])
         except Exception:
             d["steps"] = []
+    if "stage_history" in d and isinstance(d["stage_history"], str):
+        try:
+            d["stage_history"] = json.loads(d["stage_history"])
+        except Exception:
+            d["stage_history"] = []
     return d
 
 
@@ -288,6 +303,13 @@ def get_project(conn: sqlite3.Connection, slug: str) -> dict[str, Any] | None:
 def get_ticket(conn: sqlite3.Connection, ticket_id: int) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
     return dict(row) if row else None
+
+
+def get_run(conn: sqlite3.Connection, run_id: int) -> dict[str, Any] | None:
+    row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    return row_to_dict(row)
 
 
 def get_ticket_runs(conn: sqlite3.Connection, ticket_id: int) -> list[dict[str, Any]]:

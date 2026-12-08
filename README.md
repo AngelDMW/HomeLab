@@ -198,6 +198,11 @@ HomeLab/
 │   │   ├── requirements.txt
 │   │   ├── .env                  Runtime secrets (ignored)
 │   │   └── .env.example
+│   ├── web/                      Minimal landing page + /health on :9998
+│   │   ├── webapp/
+│   │   ├── tests/
+│   │   ├── Dockerfile
+│   │   └── docker-compose.yml
 │   ├── telegram-bot/             ChatOps agent v3.0 + Python AI brain
 │   │   ├── bot.js
 │   │   ├── ai_brain/
@@ -348,8 +353,19 @@ Commands: `/menu`, `/status`, `/audit`, `/security`, `/media`, `/clear`, `/corp`
 | 2 | `corp-tools-api` | `8006/tcp` | LAN + tailnet | Tools, ledger and autonomy |
 | 2 | Immich ML | `3003/tcp` | LAN + tailnet | Machine learning worker |
 | 2 | Portainer agent | `9001/tcp` | LAN + tailnet | Node 2 Docker endpoint |
+| 2 | HomeLab web | `9998/tcp` | LAN + tailnet | Landing page and `/health` probe |
 
 qBittorrent's WebUI is also published to the tailnet over HTTPS at `https://server.tailbd32c4.ts.net`; no other service is exposed through Tailscale Serve.
+
+### HomeLab web (`docker/web`, `:9998`)
+
+Minimal standard-library Python service that answers on port `9998` with a landing page (`/`) and a JSON health probe (`/health` → `{"status":"ok"}`). It is node-agnostic: run it on the host that owns the target Tailscale address. Per `AGENTS.md`, `100.67.30.11` is Node 2 (`homeLab-node2`), so deploy there to reach `http://100.67.30.11:9998`; the ticket wording that calls it “Node 1” conflicts with the authoritative node map.
+
+- **Run:** `cd docker/web && docker compose up -d --build`.
+- **Ports:** `9998:9998`; **RAM cap:** `64m`; JSON log rotation `10m`/`3`.
+- **Healthcheck:** Docker/Compose probe `/health` every 30 s with a 5 s timeout and 3 retries (`start_period` 5 s).
+- **Tests:** `pytest -q docker/web/tests` (covers `/`, `/health` and the 404 path).
+- **Troubleshooting:** if the port is busy check `ss -ltnp | grep 9998`; if the container is `unhealthy` inspect `docker logs homelab-web --tail 100`; if the Tailscale address does not answer, confirm the tailnet ACL allows `100.67.30.11:9998`.
 
 ## Operations & Current Baseline
 
